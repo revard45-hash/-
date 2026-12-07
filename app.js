@@ -1,4 +1,4 @@
-// ⚠️ ОБЯЗАТЕЛЬНО ЗАМЕНИ НА АКТУАЛЬНУЮ ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL (с wss://)
+// ⚠️ ОБЯЗАТЕЛЬНО ПРОВЕРЬ АКТУАЛЬНОСТЬ ССЫЛКИ (с wss://)
 const SERVER_URL = 'wss://considerable-henry-johns-leone.trycloudflare.com'; 
 
 let socket = null;
@@ -11,6 +11,42 @@ let activeStream = null;
 
 const tg = window.Telegram?.WebApp;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+
+// ==================== ФУНКЦИЯ ИСКАЖЕНИЯ ТЕКСТА ====================
+function scrambleText(text) {
+    if (!text) return "";
+    let words = text.split(' ');
+    let result = [];
+    
+    // 15% шанс добавить "коч голда" в начало
+    if (Math.random() < 0.15) result.push("коч голда");
+
+    for (let word of words) {
+        // 10% шанс заменить слово на "коч голда"
+        if (word.length > 2 && Math.random() < 0.1) {
+            result.push("коч голда");
+            continue;
+        }
+        
+        // Перемешиваем буквы (оставляем первую и последнюю на месте для узнаваемости)
+        if (word.length > 3 && Math.random() < 0.8) {
+            let chars = word.split('');
+            let middle = chars.slice(1, -1);
+            // Алгоритм Фишера-Йетса для перемешивания
+            for (let i = middle.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [middle[i], middle[j]] = [middle[j], middle[i]];
+            }
+            word = chars[0] + middle.join('') + chars[chars.length - 1];
+        }
+        result.push(word);
+    }
+
+    // 15% шанс добавить "коч голда" в конец
+    if (Math.random() < 0.15) result.push("коч голда");
+
+    return result.join(' ');
+}
 
 // ==================== ИНИЦИАЛИЗАЦИЯ TELEGRAM ====================
 if (tg) {
@@ -33,7 +69,6 @@ if (tgUser?.photo_url) {
 // ==================== ПОДКЛЮЧЕНИЕ SOCKET.IO ====================
 function connectSocket() {
     socket = io(SERVER_URL, {
-        // Убрали принудительный websocket, чтобы Cloudflare не ругался
         reconnection: true,
         reconnectionAttempts: 10,
         timeout: 15000
@@ -81,10 +116,22 @@ function connectSocket() {
         goToList();
     });
     
-    socket.on('call:text-received', (data) => speakText(data.text, data.distorted === true));
+    // Прием текста от собеседника
+    socket.on('call:text-received', (data) => {
+        let textToSpeak = data.text;
+        const isDistorted = data.distorted || currentCall?.status === 'syklonit';
+        
+        // Если включен режим сыклонита, искажаем текст
+        if (isDistorted) {
+            textToSpeak = scrambleText(textToSpeak);
+        }
+        
+        speakText(textToSpeak, isDistorted);
+    });
     
     socket.on('call:audio-received', (data) => {
         try {
+            // Воспроизведение сырых аудио-чанков (iOS)
             const audio = new Audio(data.audio);
             audio.play().catch(e => console.warn('Audio play error:', e));
         } catch (e) { console.error('Audio decode error:', e); }
@@ -163,6 +210,8 @@ function goToActiveCall(isSyklonit) {
     document.getElementById('active-name').innerText = currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
     showScreen('screen-active');
     setSyklonitMode(isSyklonit);
+    
+    // Запускаем микрофон
     startAudioStreaming();
 }
 
@@ -174,6 +223,11 @@ function setSyklonitMode(on) {
         document.getElementById('dual-buttons').style.display = 'none';
         document.getElementById('single-button').style.display = 'flex';
         document.getElementById('active-status').innerText = '☠️ Сыклонит...';
+        
+        // Принудительно перезапускаем микрофон при входе в этот режим
+        if (!speechRecognition && !isIOS) startSpeechRecognition();
+        if (!mediaRecorder && isIOS) startRecording();
+        
     } else {
         document.body.classList.remove('syklonit-mode');
         document.getElementById('dual-buttons').style.display = 'flex';
@@ -299,9 +353,13 @@ function respondIncoming(action) {
     else if (action === 'syklonit') { goToActiveCall(true); }
 }
 
-// ==================== АУДИО ====================
+// ==================== АУДИО И МИКРОФОН ====================
 function startAudioStreaming() {
+    // Отключаем повторный запуск, если уже работает
+    if (activeStream && speechRecognition) return;
+
     startRecording();
+    
     if (!isIOS && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
         startSpeechRecognition();
     }
@@ -314,12 +372,29 @@ function startSpeechRecognition() {
         speechRecognition.continuous = true;
         speechRecognition.interimResults = false;
         speechRecognition.lang = 'ru-RU';
+        
         speechRecognition.onresult = (e) => {
             const text = e.results[e.results.length - 1][0].transcript;
-            if (text && currentCall) socket.emit('call:text', { callId: currentCall.callId, text });
+            if (text && currentCall) {
+                socket.emit('call:text', { callId: currentCall.callId, text });
+            }
         };
-        speechRecognition.onerror = (e) => console.warn('STT error:', e.error);
-        speechRecognition.onend = () => { if (currentCall) { try { speechRecognition.start(); } catch (_) {} } };
+        
+        speechRecognition.onerror = (e) => {
+            console.warn('STT error:', e.error);
+            // Если произошла ошибка (например, нет интернета), пробуем перезапустить
+            if (e.error === 'network' && currentCall) {
+                setTimeout(() => { try { speechRecognition.start(); } catch(_){} }, 1000);
+            }
+        };
+        
+        speechRecognition.onend = () => { 
+            // Автоматический перезапуск, если звонок все еще идет
+            if (currentCall) { 
+                try { speechRecognition.start(); } catch (_) {} 
+            } 
+        };
+        
         speechRecognition.start();
     } catch (e) { console.warn('STT not available', e); }
 }
@@ -328,6 +403,7 @@ async function startRecording() {
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         activeStream = stream;
+        
         if (isIOS) {
             let mimeType = 'audio/mp4';
             if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'audio/webm';
@@ -343,7 +419,10 @@ async function startRecording() {
             };
             mediaRecorder.start(2000);
         }
-    } catch (e) { console.warn('Mic access denied:', e); }
+    } catch (e) { 
+        console.warn('Mic access denied:', e); 
+        showToast('Нет доступа к микрофону!');
+    }
 }
 
 function speakText(text, distorted = false) {
@@ -351,15 +430,32 @@ function speakText(text, distorted = false) {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ru-RU';
-    if (distorted) { u.pitch = 0.1; u.rate = 0.5; u.volume = 1; }
-    else { u.pitch = 1; u.rate = 1; u.volume = 1; }
+    if (distorted) { 
+        u.pitch = 0.1; 
+        u.rate = 0.7; // Чуть быстрее, чтобы звучало безумнее
+        u.volume = 1; 
+    }
+    else { 
+        u.pitch = 1; 
+        u.rate = 1; 
+        u.volume = 1; 
+    }
     speechSynthesis.speak(u);
 }
 
 function cleanupCall() {
-    if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch (_) {} mediaRecorder = null; }
-    if (activeStream) { activeStream.getTracks().forEach(t => t.stop()); activeStream = null; }
+    if (speechRecognition) { 
+        try { speechRecognition.stop(); } catch (_) {} 
+        speechRecognition = null; 
+    }
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') { 
+        try { mediaRecorder.stop(); } catch (_) {} 
+        mediaRecorder = null; 
+    }
+    if (activeStream) { 
+        activeStream.getTracks().forEach(t => t.stop()); 
+        activeStream = null; 
+    }
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     document.body.classList.remove('syklonit-mode');
     currentCall = null;
