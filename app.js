@@ -1,5 +1,5 @@
 // ⚠️ ОБЯЗАТЕЛЬНО ЗАМЕНИ НА СВОЙ ДОМЕН ИЗ CLOUDFLARE (с wss://)
-const SERVER_URL = 'wss://call.твой-домен.com'; 
+const SERVER_URL = 'wss://considerable-henry-johns-leone.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
