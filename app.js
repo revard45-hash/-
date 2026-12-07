@@ -1,5 +1,5 @@
 // ==================== КОНФИГУРАЦИЯ ====================
-const SERVER_URL = 'wss://c-pl-1.apexnodes.xyz:10809';
+const SERVER_URL = 'wss://dwelling-accent-landlord.ngrok-free.dev';
 // Если SSL нет — попробуй 'ws://c-pl-1.apexnodes.xyz:10809'
 // но тогда GitHub Pages (https) заблокирует соединение (Mixed Content).
 
