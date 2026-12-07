@@ -1,5 +1,5 @@
-// ⚠️ ОБЯЗАТЕЛЬНО ЗАМЕНИ НА СВОЙ ДОМЕН ИЗ CLOUDFLARE (с wss://)
-const SERVER_URL = 'wss://considerable-henry-johns-leone.trycloudflare.com';
+// ⚠️ ОБЯЗАТЕЛЬНО ЗАМЕНИ НА АКТУАЛЬНУЮ ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL (с wss://)
+const SERVER_URL = 'wss://considerable-henry-johns-leone.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
@@ -12,6 +12,7 @@ let activeStream = null;
 const tg = window.Telegram?.WebApp;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
+// ==================== ИНИЦИАЛИЗАЦИЯ TELEGRAM ====================
 if (tg) {
     tg.expand();
     tg.ready();
@@ -29,12 +30,13 @@ if (tgUser?.photo_url) {
     extractColor(tgUser.photo_url);
 }
 
+// ==================== ПОДКЛЮЧЕНИЕ SOCKET.IO ====================
 function connectSocket() {
     socket = io(SERVER_URL, {
-        transports: ['websocket'],
+        // Убрали принудительный websocket, чтобы Cloudflare не ругался
         reconnection: true,
-        reconnectionAttempts: 5,
-        timeout: 10000
+        reconnectionAttempts: 10,
+        timeout: 15000
     });
 
     socket.on('connect', () => {
@@ -60,6 +62,7 @@ function connectSocket() {
 
     socket.on('call:incoming', (data) => showIncomingCall(data));
     socket.on('call:ringing', () => {});
+    
     socket.on('call:response', (data) => {
         if (data.action === 'answer' || data.action === 'syklonit') {
             goToActiveCall(data.action === 'syklonit');
@@ -69,13 +72,17 @@ function connectSocket() {
             goToList();
         }
     });
+
     socket.on('call:syklonit-activated', () => setSyklonitMode(true));
+    
     socket.on('call:ended', () => {
         showToast('Звонок завершён');
         cleanupCall();
         goToList();
     });
+    
     socket.on('call:text-received', (data) => speakText(data.text, data.distorted === true));
+    
     socket.on('call:audio-received', (data) => {
         try {
             const audio = new Audio(data.audio);
@@ -84,6 +91,7 @@ function connectSocket() {
     });
 }
 
+// ==================== УПРАВЛЕНИЕ ЭКРАНАМИ ====================
 function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.getElementById(id).classList.add('active');
@@ -94,6 +102,7 @@ function goToList() {
     cleanupCall();
 }
 
+// ==================== СПИСОК ПОЛЬЗОВАТЕЛЕЙ ====================
 function renderUsers(users) {
     const list = document.getElementById('users-list');
     const empty = document.getElementById('empty-state');
@@ -128,6 +137,7 @@ document.getElementById('search-input').addEventListener('input', (e) => {
     renderUsers(allUsers.filter(u => u.first_name?.toLowerCase().includes(q) || u.username?.toLowerCase().includes(q)));
 });
 
+// ==================== ЗВОНКИ ====================
 function initiateCall(targetId, targetName) {
     const target = allUsers.find(u => String(u.telegram_id) === String(targetId));
     currentCall = { peer: { id: targetId, name: targetName, photoUrl: target?.photo_url, username: target?.username }, role: 'caller', status: 'ringing' };
@@ -191,6 +201,7 @@ function endCall() {
     cleanupCall(); goToList();
 }
 
+// ==================== ПЕРЕТАСКИВАНИЕ (DRAG) ====================
 const dragBtn = document.getElementById('drag-btn');
 const labelReject = document.getElementById('label-reject');
 const labelAnswer = document.getElementById('label-answer');
@@ -288,6 +299,7 @@ function respondIncoming(action) {
     else if (action === 'syklonit') { goToActiveCall(true); }
 }
 
+// ==================== АУДИО ====================
 function startAudioStreaming() {
     startRecording();
     if (!isIOS && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
@@ -353,6 +365,7 @@ function cleanupCall() {
     currentCall = null;
 }
 
+// ==================== ВСПОМОГАТЕЛЬНЫЕ ====================
 function setAvatar(imgId, phId, url) {
     const img = document.getElementById(imgId); const ph = document.getElementById(phId);
     if (!img || !ph) return;
@@ -390,4 +403,5 @@ function escapeHtml(s) {
     return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Запуск
 connectSocket();
