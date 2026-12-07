@@ -1,31 +1,36 @@
 // ==================== КОНФИГУРАЦИЯ ====================
 const SERVER_URL = 'wss://c-pl-1.apexnodes.xyz:10809';
-// Для локального теста без SSL: 'ws://c-pl-1.apexnodes.xyz:10809'
+// Если SSL нет — попробуй 'ws://c-pl-1.apexnodes.xyz:10809'
+// но тогда GitHub Pages (https) заблокирует соединение (Mixed Content).
 
 // ==================== СОСТОЯНИЕ ====================
 let socket = null;
 let tgUser = null;
 let allUsers = [];
-let currentCall = null; // { callId, peer, role, status }
+let currentCall = null;
 let speechRecognition = null;
 let mediaRecorder = null;
-let audioChunks = [];
 let activeStream = null;
 
 const tg = window.Telegram?.WebApp;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
-// ==================== ИНИЦИАЛИЗАЦИЯ TELEGRAM ====================
+// ==================== TELEGRAM ====================
 if (tg) {
     tg.expand();
     tg.ready();
     tgUser = tg.initDataUnsafe?.user || null;
 } else {
-    // DEV-режим вне Телеграма
-    tgUser = { id: 'dev_' + Date.now(), first_name: 'Dev', username: 'devuser', photo_url: null };
+    tgUser = {
+        id: 'dev_' + Math.floor(Math.random() * 100000),
+        first_name: 'Dev',
+        username: 'devuser',
+        photo_url: null
+    };
+    console.warn('DEV mode:', tgUser);
 }
 
-// Фон от аватарки текущего пользователя
+// Фон от своей аватарки
 if (tgUser?.photo_url) {
     const bg = document.createElement('div');
     bg.className = 'dynamic-bg';
@@ -34,64 +39,82 @@ if (tgUser?.photo_url) {
     extractColor(tgUser.photo_url);
 }
 
-// ==================== SOCKET.IO ====================
+// ==================== SOCKET ====================
 function connectSocket() {
     socket = io(SERVER_URL, {
         transports: ['websocket'],
         reconnection: true,
-        reconnectionAttempts: 5
+        reconnectionAttempts: 5,
+        timeout: 10000
     });
 
     socket.on('connect', () => {
-        console.log('✅ Connected to server');
+        console.log('✅ Socket connected');
         socket.emit('auth', {
             initData: tg?.initData || null,
-            devId: tgUser.id,
-            devUser: tgUser
+            devUser: tg ? null : tgUser
         }, (res) => {
             if (res.ok) {
                 allUsers = res.users || [];
                 renderUsers(allUsers);
             } else {
                 showToast('Ошибка авторизации');
+                console.error('Auth failed:', res);
             }
         });
     });
 
     socket.on('connect_error', (err) => {
-        console.error('Connection error:', err.message);
+        console.error('❌ Socket error:', err.message);
         showToast('Сервер недоступен');
     });
 
+    // Входящий звонок
     socket.on('call:incoming', (data) => {
         showIncomingCall(data);
     });
 
-    socket.on('call:ringing', (data) => {
-        // Для звонящего — подтверждение что звонок ушел
+    socket.on('call:ringing', () => {
+        // Для звонящего: сигнал, что запрос ушёл
     });
 
+    // Ответ на звонок
     socket.on('call:response', (data) => {
         if (data.action === 'answer' || data.action === 'syklonit') {
             goToActiveCall(data.action === 'syklonit');
         } else if (data.action === 'reject') {
             showToast('Абонент отклонил звонок');
+            cleanupCall();
             goToList();
         }
     });
 
+    // Активация режима "Сыклонить" (у ОБОИХ)
     socket.on('call:syklonit-activated', () => {
         setSyklonitMode(true);
     });
 
+    // Завершение звонка
     socket.on('call:ended', () => {
         showToast('Звонок завершён');
         cleanupCall();
         goToList();
     });
 
+    // Текст из речи собеседника
     socket.on('call:text-received', (data) => {
-        speakText(data.text, currentCall?.status === 'syklonit');
+        speakText(data.text, data.distorted === true);
+    });
+
+    // Аудио-чанк с iOS (base64)
+    socket.on('call:audio-received', (data) => {
+        try {
+            const audio = new Audio(data.audio);
+            audio.volume = 1;
+            audio.play().catch(e => console.warn('Audio play error:', e));
+        } catch (e) {
+            console.error('Audio decode error:', e);
+        }
     });
 }
 
@@ -106,21 +129,22 @@ function goToList() {
     cleanupCall();
 }
 
+// ==================== СПИСОК ====================
 function renderUsers(users) {
     const list = document.getElementById('users-list');
     const empty = document.getElementById('empty-state');
+
     if (!users.length) {
         list.innerHTML = '';
         empty.style.display = 'block';
         return;
     }
     empty.style.display = 'none';
+
     list.innerHTML = users.map(u => `
-        <div class="user-item" data-id="${u.telegram_id}" data-name="${u.first_name}">
+        <div class="user-item" data-id="${u.telegram_id}" data-name="${escapeHtml(u.first_name)}">
             <div class="user-item-avatar">
-                ${u.photo_url
-                    ? `<img src="${u.photo_url}" alt="">`
-                    : '👤'}
+                ${u.photo_url ? `<img src="${u.photo_url}" alt="">` : '👤'}
             </div>
             <div class="user-item-info">
                 <div class="user-item-name">${escapeHtml(u.first_name)}</div>
@@ -131,12 +155,12 @@ function renderUsers(users) {
             </div>
         </div>
     `).join('');
+
     list.querySelectorAll('.user-item').forEach(el => {
         el.addEventListener('click', () => initiateCall(el.dataset.id, el.dataset.name));
     });
 }
 
-// ==================== ПОИСК ====================
 document.getElementById('search-input').addEventListener('input', (e) => {
     const q = e.target.value.toLowerCase().trim();
     const filtered = allUsers.filter(u =>
@@ -151,9 +175,9 @@ function initiateCall(targetId, targetName) {
     const target = allUsers.find(u => String(u.telegram_id) === String(targetId));
     currentCall = {
         peer: { id: targetId, name: targetName, photoUrl: target?.photo_url, username: target?.username },
-        role: 'caller', status: 'ringing'
+        role: 'caller',
+        status: 'ringing'
     };
-    // Настройка экрана исходящего
     setAvatar('out-avatar', 'out-avatar-ph', target?.photo_url);
     document.getElementById('out-name').innerText = targetName;
     showScreen('screen-outgoing');
@@ -164,14 +188,14 @@ function showIncomingCall(data) {
     currentCall = {
         callId: data.callId,
         peer: data.caller,
-        role: 'callee', status: 'ringing'
+        role: 'callee',
+        status: 'ringing'
     };
     setAvatar('in-avatar', 'in-avatar-ph', data.caller.photoUrl);
-    document.getElementById('in-name').innerText = data.caller.username ? '@' + data.caller.username : data.caller.firstName;
+    const displayName = data.caller.username ? '@' + data.caller.username : data.caller.firstName;
+    document.getElementById('in-name').innerText = displayName;
     resetDrag();
     showScreen('screen-incoming');
-
-    // Звук уведомления
     playRingtone();
 }
 
@@ -179,7 +203,8 @@ function goToActiveCall(isSyklonit) {
     if (!currentCall) return;
     currentCall.status = isSyklonit ? 'syklonit' : 'active';
     setAvatar('active-avatar', 'active-avatar-ph', currentCall.peer.photoUrl);
-    document.getElementById('active-name').innerText = currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
+    document.getElementById('active-name').innerText =
+        currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
     showScreen('screen-active');
     setSyklonitMode(isSyklonit);
     startAudioStreaming();
@@ -201,15 +226,19 @@ function setSyklonitMode(on) {
     }
 }
 
-// ==================== КНОПКИ АКТИВНОГО ЗВОНКА ====================
+// ==================== КНОПКИ АКТИВНОГО ====================
 document.getElementById('end-call-btn').addEventListener('click', endCall);
 document.getElementById('liquidate-btn').addEventListener('click', endCall);
+
 document.getElementById('cancel-call-btn').addEventListener('click', () => {
     if (currentCall) socket.emit('call:end', { callId: currentCall.callId });
+    cleanupCall();
     goToList();
 });
+
 document.getElementById('syklonit-active-btn').addEventListener('click', () => {
-    socket.emit('call:syklonit', { callId: currentCall?.callId });
+    if (!currentCall) return;
+    socket.emit('call:syklonit', { callId: currentCall.callId });
     setSyklonitMode(true);
 });
 
@@ -219,7 +248,7 @@ function endCall() {
     goToList();
 }
 
-// ==================== DRAG ЛОГИКА (ВХОДЯЩИЙ) ====================
+// ==================== DRAG (ВХОДЯЩИЙ) ====================
 const dragBtn = document.getElementById('drag-btn');
 const labelReject = document.getElementById('label-reject');
 const labelAnswer = document.getElementById('label-answer');
@@ -240,10 +269,11 @@ dragBtn.addEventListener('pointerdown', (e) => {
 dragBtn.addEventListener('pointermove', (e) => {
     if (!isDragging) return;
     let dx = e.clientX - startX, dy = e.clientY - startY;
-    let distance = Math.sqrt(dx*dx + dy*dy);
+    let distance = Math.sqrt(dx * dx + dy * dy);
 
     if (distance < DEADZONE) {
-        lockedAxis = null; currentX = dx; currentY = dy;
+        lockedAxis = null;
+        currentX = dx; currentY = dy;
     } else {
         if (!lockedAxis) lockedAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
         if (lockedAxis === 'x') {
@@ -278,21 +308,21 @@ function updateDragColors() {
     const si = Math.pow(intensity, 3);
     if (si > 0.001) {
         if (activeZone === 'reject') {
-            color = `rgba(255,59,48,${si*0.9})`;
-            labelReject.style.color = `rgba(255,255,255,${0.5+si*0.5})`;
+            color = `rgba(255,59,48,${si * 0.9})`;
+            labelReject.style.color = `rgba(255,255,255,${0.5 + si * 0.5})`;
             labelReject.style.textShadow = `0 0 12px rgba(255,59,48,${si})`;
         } else if (activeZone === 'answer') {
-            color = `rgba(52,199,89,${si*0.9})`;
-            labelAnswer.style.color = `rgba(255,255,255,${0.5+si*0.5})`;
+            color = `rgba(52,199,89,${si * 0.9})`;
+            labelAnswer.style.color = `rgba(255,255,255,${0.5 + si * 0.5})`;
             labelAnswer.style.textShadow = `0 0 12px rgba(52,199,89,${si})`;
         } else {
-            color = `rgba(255,204,0,${si*0.9})`;
-            labelSyklonit.style.color = `rgba(255,255,255,${0.5+si*0.5})`;
+            color = `rgba(255,204,0,${si * 0.9})`;
+            labelSyklonit.style.color = `rgba(255,255,255,${0.5 + si * 0.5})`;
             labelSyklonit.style.textShadow = `0 0 12px rgba(255,204,0,${si})`;
         }
         dragBtn.style.backgroundColor = color;
-        dragBtn.style.borderColor = `rgba(255,255,255,${0.3+si*0.5})`;
-        dragBtn.style.boxShadow = `0 8px 20px rgba(0,0,0,0.4), inset 0 1px 2px rgba(255,255,255,0.4), 0 0 ${si*30}px ${color}`;
+        dragBtn.style.borderColor = `rgba(255,255,255,${0.3 + si * 0.5})`;
+        dragBtn.style.boxShadow = `0 8px 20px rgba(0,0,0,0.4), inset 0 1px 2px rgba(255,255,255,0.4), 0 0 ${si * 30}px ${color}`;
     } else {
         resetDragStyle();
     }
@@ -319,6 +349,7 @@ function respondIncoming(action) {
     if (!currentCall) return;
     socket.emit('call:respond', { callId: currentCall.callId, action });
     if (action === 'reject') {
+        cleanupCall();
         goToList();
     } else if (action === 'answer') {
         goToActiveCall(false);
@@ -327,11 +358,9 @@ function respondIncoming(action) {
     }
 }
 
-// ==================== АУДИО (STT + TTS) ====================
+// ==================== АУДИО ====================
 function startAudioStreaming() {
-    // Начинаем запись микрофона
     startRecording();
-    // Начинаем распознавание (Android)
     if (!isIOS && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
         startSpeechRecognition();
     }
@@ -352,12 +381,10 @@ function startSpeechRecognition() {
         };
         speechRecognition.onerror = (e) => console.warn('STT error:', e.error);
         speechRecognition.onend = () => {
-            if (currentCall) {
-                try { speechRecognition.start(); } catch(_) {}
-            }
+            if (currentCall) { try { speechRecognition.start(); } catch (_) {} }
         };
         speechRecognition.start();
-    } catch(e) { console.warn('STT not available', e); }
+    } catch (e) { console.warn('STT not available', e); }
 }
 
 async function startRecording() {
@@ -368,7 +395,6 @@ async function startRecording() {
         activeStream = stream;
 
         if (isIOS) {
-            // iOS: отправляем аудио-чанки на сервер для STT
             let mimeType = 'audio/mp4';
             if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'audio/webm';
             mediaRecorder = new MediaRecorder(stream, { mimeType });
@@ -378,18 +404,16 @@ async function startRecording() {
                     reader.onloadend = () => {
                         socket.emit('call:audio-chunk', {
                             callId: currentCall.callId,
-                            audio: reader.result, // base64
+                            audio: reader.result,
                             mimeType
                         });
                     };
                     reader.readAsDataURL(e.data);
                 }
             };
-            // Раз в 2 секунды отправляем чанк
             mediaRecorder.start(2000);
         }
-        // На Android/web используем speechRecognition, запись не нужна
-    } catch(e) { console.warn('Mic access denied', e); }
+    } catch (e) { console.warn('Mic access denied:', e); }
 }
 
 function speakText(text, distorted = false) {
@@ -398,8 +422,8 @@ function speakText(text, distorted = false) {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ru-RU';
     if (distorted) {
-        u.pitch = 0.1;    // жуткий низкий голос
-        u.rate = 0.5;     // медленно
+        u.pitch = 0.1;
+        u.rate = 0.5;
         u.volume = 1;
     } else {
         u.pitch = 1;
@@ -410,8 +434,8 @@ function speakText(text, distorted = false) {
 }
 
 function cleanupCall() {
-    if (speechRecognition) { try { speechRecognition.stop(); } catch(_){} speechRecognition = null; }
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch(_){} mediaRecorder = null; }
+    if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch (_) {} mediaRecorder = null; }
     if (activeStream) { activeStream.getTracks().forEach(t => t.stop()); activeStream = null; }
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     document.body.classList.remove('syklonit-mode');
@@ -422,6 +446,7 @@ function cleanupCall() {
 function setAvatar(imgId, phId, url) {
     const img = document.getElementById(imgId);
     const ph = document.getElementById(phId);
+    if (!img || !ph) return;
     if (url) {
         img.src = url; img.style.display = 'block'; ph.style.display = 'none';
     } else {
@@ -441,7 +466,7 @@ function extractColor(url) {
         const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
         const bg = document.getElementById('dynamic-bg');
         if (bg) {
-            bg.style.background = `radial-gradient(circle at 50% 30%, rgb(${r*0.4|0},${g*0.4|0},${b*0.4|0}) 0%, #000 80%)`;
+            bg.style.background = `radial-gradient(circle at 50% 30%, rgb(${r * 0.4 | 0},${g * 0.4 | 0},${b * 0.4 | 0}) 0%, #000 80%)`;
             bg.style.opacity = '1';
         }
     };
@@ -454,13 +479,16 @@ function playRingtone() {
 
 function showToast(msg) {
     const t = document.getElementById('toast');
+    if (!t) return;
     t.innerText = msg;
     t.classList.add('show');
     setTimeout(() => t.classList.remove('show'), 2500);
 }
 
 function escapeHtml(s) {
-    return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    return String(s || '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
 }
 
 // ==================== СТАРТ ====================
