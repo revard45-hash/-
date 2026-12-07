@@ -1,9 +1,6 @@
-// ==================== КОНФИГУРАЦИЯ ====================
-const SERVER_URL = 'wss://two-boats-itch.loca.lt';
-// Если SSL нет — попробуй 'ws://c-pl-1.apexnodes.xyz:10809'
-// но тогда GitHub Pages (https) заблокирует соединение (Mixed Content).
+// ⚠️ ОБНОВИ ЭТУ ССЫЛКУ ПОСЛЕ ПЕРЕЗАПУСКА СЕРВЕРА
+const SERVER_URL = 'wss://cool-games-grow.loca.lt';
 
-// ==================== СОСТОЯНИЕ ====================
 let socket = null;
 let tgUser = null;
 let allUsers = [];
@@ -15,22 +12,15 @@ let activeStream = null;
 const tg = window.Telegram?.WebApp;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 
-// ==================== TELEGRAM ====================
 if (tg) {
     tg.expand();
     tg.ready();
     tgUser = tg.initDataUnsafe?.user || null;
 } else {
-    tgUser = {
-        id: 'dev_' + Math.floor(Math.random() * 100000),
-        first_name: 'Dev',
-        username: 'devuser',
-        photo_url: null
-    };
+    tgUser = { id: 'dev_' + Math.floor(Math.random() * 100000), first_name: 'Dev', username: 'devuser', photo_url: null };
     console.warn('DEV mode:', tgUser);
 }
 
-// Фон от своей аватарки
 if (tgUser?.photo_url) {
     const bg = document.createElement('div');
     bg.className = 'dynamic-bg';
@@ -39,13 +29,16 @@ if (tgUser?.photo_url) {
     extractColor(tgUser.photo_url);
 }
 
-// ==================== SOCKET ====================
 function connectSocket() {
     socket = io(SERVER_URL, {
         transports: ['websocket'],
         reconnection: true,
         reconnectionAttempts: 5,
-        timeout: 10000
+        timeout: 10000,
+        // 👇 ГЛАВНЫЙ ФИКС ДЛЯ LOCALTUNNEL
+        extraHeaders: {
+            'bypass-tunnel-reminder': '1'
+        }
     });
 
     socket.on('connect', () => {
@@ -69,16 +62,8 @@ function connectSocket() {
         showToast('Сервер недоступен');
     });
 
-    // Входящий звонок
-    socket.on('call:incoming', (data) => {
-        showIncomingCall(data);
-    });
-
-    socket.on('call:ringing', () => {
-        // Для звонящего: сигнал, что запрос ушёл
-    });
-
-    // Ответ на звонок
+    socket.on('call:incoming', (data) => showIncomingCall(data));
+    socket.on('call:ringing', () => {});
     socket.on('call:response', (data) => {
         if (data.action === 'answer' || data.action === 'syklonit') {
             goToActiveCall(data.action === 'syklonit');
@@ -88,37 +73,21 @@ function connectSocket() {
             goToList();
         }
     });
-
-    // Активация режима "Сыклонить" (у ОБОИХ)
-    socket.on('call:syklonit-activated', () => {
-        setSyklonitMode(true);
-    });
-
-    // Завершение звонка
+    socket.on('call:syklonit-activated', () => setSyklonitMode(true));
     socket.on('call:ended', () => {
         showToast('Звонок завершён');
         cleanupCall();
         goToList();
     });
-
-    // Текст из речи собеседника
-    socket.on('call:text-received', (data) => {
-        speakText(data.text, data.distorted === true);
-    });
-
-    // Аудио-чанк с iOS (base64)
+    socket.on('call:text-received', (data) => speakText(data.text, data.distorted === true));
     socket.on('call:audio-received', (data) => {
         try {
             const audio = new Audio(data.audio);
-            audio.volume = 1;
             audio.play().catch(e => console.warn('Audio play error:', e));
-        } catch (e) {
-            console.error('Audio decode error:', e);
-        }
+        } catch (e) { console.error('Audio decode error:', e); }
     });
 }
 
-// ==================== ЭКРАНЫ ====================
 function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.getElementById(id).classList.add('active');
@@ -129,18 +98,15 @@ function goToList() {
     cleanupCall();
 }
 
-// ==================== СПИСОК ====================
 function renderUsers(users) {
     const list = document.getElementById('users-list');
     const empty = document.getElementById('empty-state');
-
     if (!users.length) {
         list.innerHTML = '';
         empty.style.display = 'block';
         return;
     }
     empty.style.display = 'none';
-
     list.innerHTML = users.map(u => `
         <div class="user-item" data-id="${u.telegram_id}" data-name="${escapeHtml(u.first_name)}">
             <div class="user-item-avatar">
@@ -163,21 +129,12 @@ function renderUsers(users) {
 
 document.getElementById('search-input').addEventListener('input', (e) => {
     const q = e.target.value.toLowerCase().trim();
-    const filtered = allUsers.filter(u =>
-        u.first_name?.toLowerCase().includes(q) ||
-        u.username?.toLowerCase().includes(q)
-    );
-    renderUsers(filtered);
+    renderUsers(allUsers.filter(u => u.first_name?.toLowerCase().includes(q) || u.username?.toLowerCase().includes(q)));
 });
 
-// ==================== ЗВОНОК ====================
 function initiateCall(targetId, targetName) {
     const target = allUsers.find(u => String(u.telegram_id) === String(targetId));
-    currentCall = {
-        peer: { id: targetId, name: targetName, photoUrl: target?.photo_url, username: target?.username },
-        role: 'caller',
-        status: 'ringing'
-    };
+    currentCall = { peer: { id: targetId, name: targetName, photoUrl: target?.photo_url, username: target?.username }, role: 'caller', status: 'ringing' };
     setAvatar('out-avatar', 'out-avatar-ph', target?.photo_url);
     document.getElementById('out-name').innerText = targetName;
     showScreen('screen-outgoing');
@@ -185,15 +142,9 @@ function initiateCall(targetId, targetName) {
 }
 
 function showIncomingCall(data) {
-    currentCall = {
-        callId: data.callId,
-        peer: data.caller,
-        role: 'callee',
-        status: 'ringing'
-    };
+    currentCall = { callId: data.callId, peer: data.caller, role: 'callee', status: 'ringing' };
     setAvatar('in-avatar', 'in-avatar-ph', data.caller.photoUrl);
-    const displayName = data.caller.username ? '@' + data.caller.username : data.caller.firstName;
-    document.getElementById('in-name').innerText = displayName;
+    document.getElementById('in-name').innerText = data.caller.username ? '@' + data.caller.username : data.caller.firstName;
     resetDrag();
     showScreen('screen-incoming');
     playRingtone();
@@ -203,8 +154,7 @@ function goToActiveCall(isSyklonit) {
     if (!currentCall) return;
     currentCall.status = isSyklonit ? 'syklonit' : 'active';
     setAvatar('active-avatar', 'active-avatar-ph', currentCall.peer.photoUrl);
-    document.getElementById('active-name').innerText =
-        currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
+    document.getElementById('active-name').innerText = currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
     showScreen('screen-active');
     setSyklonitMode(isSyklonit);
     startAudioStreaming();
@@ -226,14 +176,12 @@ function setSyklonitMode(on) {
     }
 }
 
-// ==================== КНОПКИ АКТИВНОГО ====================
 document.getElementById('end-call-btn').addEventListener('click', endCall);
 document.getElementById('liquidate-btn').addEventListener('click', endCall);
 
 document.getElementById('cancel-call-btn').addEventListener('click', () => {
     if (currentCall) socket.emit('call:end', { callId: currentCall.callId });
-    cleanupCall();
-    goToList();
+    cleanupCall(); goToList();
 });
 
 document.getElementById('syklonit-active-btn').addEventListener('click', () => {
@@ -244,11 +192,9 @@ document.getElementById('syklonit-active-btn').addEventListener('click', () => {
 
 function endCall() {
     if (currentCall) socket.emit('call:end', { callId: currentCall.callId });
-    cleanupCall();
-    goToList();
+    cleanupCall(); goToList();
 }
 
-// ==================== DRAG (ВХОДЯЩИЙ) ====================
 const dragBtn = document.getElementById('drag-btn');
 const labelReject = document.getElementById('label-reject');
 const labelAnswer = document.getElementById('label-answer');
@@ -261,8 +207,7 @@ dragBtn.addEventListener('pointerdown', (e) => {
     isDragging = true; lockedAxis = null;
     dragBtn.classList.remove('snap-back');
     dragBtn.style.transition = 'none';
-    startX = e.clientX - currentX;
-    startY = e.clientY - currentY;
+    startX = e.clientX - currentX; startY = e.clientY - currentY;
     dragBtn.setPointerCapture(e.pointerId);
 });
 
@@ -272,16 +217,13 @@ dragBtn.addEventListener('pointermove', (e) => {
     let distance = Math.sqrt(dx * dx + dy * dy);
 
     if (distance < DEADZONE) {
-        lockedAxis = null;
-        currentX = dx; currentY = dy;
+        lockedAxis = null; currentX = dx; currentY = dy;
     } else {
         if (!lockedAxis) lockedAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
         if (lockedAxis === 'x') {
-            currentX = Math.max(-MAX_X, Math.min(MAX_X, dx));
-            currentY = 0;
+            currentX = Math.max(-MAX_X, Math.min(MAX_X, dx)); currentY = 0;
         } else {
-            currentX = 0;
-            currentY = Math.max(0, Math.min(MAX_Y, dy));
+            currentX = 0; currentY = Math.max(0, Math.min(MAX_Y, dy));
         }
     }
     dragBtn.style.transform = `translate(calc(-50% + ${currentX}px), calc(-50% + ${currentY}px))`;
@@ -323,9 +265,7 @@ function updateDragColors() {
         dragBtn.style.backgroundColor = color;
         dragBtn.style.borderColor = `rgba(255,255,255,${0.3 + si * 0.5})`;
         dragBtn.style.boxShadow = `0 8px 20px rgba(0,0,0,0.4), inset 0 1px 2px rgba(255,255,255,0.4), 0 0 ${si * 30}px ${color}`;
-    } else {
-        resetDragStyle();
-    }
+    } else { resetDragStyle(); }
     if (activeZone !== 'reject') resetText(labelReject);
     if (activeZone !== 'answer') resetText(labelAnswer);
     if (activeZone !== 'syklonit') resetText(labelSyklonit);
@@ -341,24 +281,17 @@ function resetDrag() {
     currentX = 0; currentY = 0;
     dragBtn.classList.add('snap-back');
     dragBtn.style.transform = 'translate(-50%, -50%)';
-    resetDragStyle();
-    resetText(labelReject); resetText(labelAnswer); resetText(labelSyklonit);
+    resetDragStyle(); resetText(labelReject); resetText(labelAnswer); resetText(labelSyklonit);
 }
 
 function respondIncoming(action) {
     if (!currentCall) return;
     socket.emit('call:respond', { callId: currentCall.callId, action });
-    if (action === 'reject') {
-        cleanupCall();
-        goToList();
-    } else if (action === 'answer') {
-        goToActiveCall(false);
-    } else if (action === 'syklonit') {
-        goToActiveCall(true);
-    }
+    if (action === 'reject') { cleanupCall(); goToList(); }
+    else if (action === 'answer') { goToActiveCall(false); }
+    else if (action === 'syklonit') { goToActiveCall(true); }
 }
 
-// ==================== АУДИО ====================
 function startAudioStreaming() {
     startRecording();
     if (!isIOS && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
@@ -375,25 +308,18 @@ function startSpeechRecognition() {
         speechRecognition.lang = 'ru-RU';
         speechRecognition.onresult = (e) => {
             const text = e.results[e.results.length - 1][0].transcript;
-            if (text && currentCall) {
-                socket.emit('call:text', { callId: currentCall.callId, text });
-            }
+            if (text && currentCall) socket.emit('call:text', { callId: currentCall.callId, text });
         };
         speechRecognition.onerror = (e) => console.warn('STT error:', e.error);
-        speechRecognition.onend = () => {
-            if (currentCall) { try { speechRecognition.start(); } catch (_) {} }
-        };
+        speechRecognition.onend = () => { if (currentCall) { try { speechRecognition.start(); } catch (_) {} } };
         speechRecognition.start();
     } catch (e) { console.warn('STT not available', e); }
 }
 
 async function startRecording() {
     try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true }
-        });
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         activeStream = stream;
-
         if (isIOS) {
             let mimeType = 'audio/mp4';
             if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'audio/webm';
@@ -402,11 +328,7 @@ async function startRecording() {
                 if (e.data.size > 0 && currentCall) {
                     const reader = new FileReader();
                     reader.onloadend = () => {
-                        socket.emit('call:audio-chunk', {
-                            callId: currentCall.callId,
-                            audio: reader.result,
-                            mimeType
-                        });
+                        socket.emit('call:audio-chunk', { callId: currentCall.callId, audio: reader.result, mimeType });
                     };
                     reader.readAsDataURL(e.data);
                 }
@@ -421,15 +343,8 @@ function speakText(text, distorted = false) {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ru-RU';
-    if (distorted) {
-        u.pitch = 0.1;
-        u.rate = 0.5;
-        u.volume = 1;
-    } else {
-        u.pitch = 1;
-        u.rate = 1;
-        u.volume = 1;
-    }
+    if (distorted) { u.pitch = 0.1; u.rate = 0.5; u.volume = 1; }
+    else { u.pitch = 1; u.rate = 1; u.volume = 1; }
     speechSynthesis.speak(u);
 }
 
@@ -442,27 +357,18 @@ function cleanupCall() {
     currentCall = null;
 }
 
-// ==================== ВСПОМОГАТЕЛЬНЫЕ ====================
 function setAvatar(imgId, phId, url) {
-    const img = document.getElementById(imgId);
-    const ph = document.getElementById(phId);
+    const img = document.getElementById(imgId); const ph = document.getElementById(phId);
     if (!img || !ph) return;
-    if (url) {
-        img.src = url; img.style.display = 'block'; ph.style.display = 'none';
-    } else {
-        img.style.display = 'none'; ph.style.display = 'block';
-    }
+    if (url) { img.src = url; img.style.display = 'block'; ph.style.display = 'none'; }
+    else { img.style.display = 'none'; ph.style.display = 'block'; }
 }
 
 function extractColor(url) {
-    const img = new Image();
-    img.crossOrigin = 'Anonymous';
-    img.src = url;
+    const img = new Image(); img.crossOrigin = 'Anonymous'; img.src = url;
     img.onload = () => {
-        const c = document.createElement('canvas');
-        c.width = c.height = 1;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0, 1, 1);
+        const c = document.createElement('canvas'); c.width = c.height = 1;
+        const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 1, 1);
         const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
         const bg = document.getElementById('dynamic-bg');
         if (bg) {
@@ -480,16 +386,12 @@ function playRingtone() {
 function showToast(msg) {
     const t = document.getElementById('toast');
     if (!t) return;
-    t.innerText = msg;
-    t.classList.add('show');
+    t.innerText = msg; t.classList.add('show');
     setTimeout(() => t.classList.remove('show'), 2500);
 }
 
 function escapeHtml(s) {
-    return String(s || '').replace(/[&<>"']/g, c => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
+    return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// ==================== СТАРТ ====================
 connectSocket();
