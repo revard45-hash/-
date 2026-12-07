@@ -1,5 +1,5 @@
-// ⚠️ ОБНОВИ ЭТУ ССЫЛКУ ПОСЛЕ ПЕРЕЗАПУСКА СЕРВЕРА
-const SERVER_URL = 'wss://cool-games-grow.loca.lt';
+// ⚠️ ОБЯЗАТЕЛЬНО ЗАМЕНИ НА СВОЙ ДОМЕН ИЗ CLOUDFLARE (с wss://)
+const SERVER_URL = 'wss://call.твой-домен.com'; 
 
 let socket = null;
 let tgUser = null;
@@ -34,11 +34,7 @@ function connectSocket() {
         transports: ['websocket'],
         reconnection: true,
         reconnectionAttempts: 5,
-        timeout: 10000,
-        // 👇 ГЛАВНЫЙ ФИКС ДЛЯ LOCALTUNNEL
-        extraHeaders: {
-            'bypass-tunnel-reminder': '1'
-        }
+        timeout: 10000
     });
 
     socket.on('connect', () => {
