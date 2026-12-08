@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://athletes-locations-knives-lady.trycloudflare.com/'; 
+const SERVER_URL = 'wss://athletes-locations-knives-lady.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
