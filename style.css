@@ -32,10 +32,10 @@ body, html {
 }
 .screen.active { display: flex; opacity: 1; }
 
-/* 👇 ГЛАВНОЕ МЕНЮ ОПУЩЕНО НА 1 СМ (40px) ВНИЗ 👇 */
+/* 👇 ГЛАВНОЕ МЕНЮ ОПУЩЕНО ЕЩЕ НА 1 СМ (100px) 👇 */
 #screen-list { 
     justify-content: flex-start; 
-    padding-top: calc(60px + env(safe-area-inset-top)); 
+    padding-top: calc(100px + env(safe-area-inset-top)); 
 }
 
 .list-header { width: 100%; max-width: 500px; padding: 0 20px; margin-bottom: 20px; }
