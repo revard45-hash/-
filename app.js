@@ -1,16 +1,15 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
 const SERVER_URL = 'wss://cameron-reed-water-sku.trycloudflare.com'; 
-
 let socket = null;
 let tgUser = null;
 let allUsers = [];
 let currentCall = null;
 let mediaRecorder = null;
 let activeStream = null; 
+let speechRecognition = null; // 👈 ТОТ САМЫЙ ФИКС (переменная была потеряна)
 let audioContext = null;
 let ringtoneInterval = null;
 
-// Очередь для плавного воспроизведения звука
 const audioQueue = [];
 let isPlaying = false;
 
@@ -27,20 +26,10 @@ if (tg) {
     tgUser = { id: 'dev_123', first_name: 'Dev', username: 'devuser' };
 }
 
-// Аудио-контекст и запрос микрофона на ПК
 function initAudioContext() {
     if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
     if (audioContext.state === 'suspended') audioContext.resume();
 }
-
-document.body.addEventListener('pointerdown', () => {
-    initAudioContext();
-    if (!activeStream) {
-        navigator.mediaDevices.getUserMedia({ audio: true })
-            .then(stream => { activeStream = stream; console.log("✅ Микрофон разрешен"); })
-            .catch(e => console.warn("❌ Микрофон запрещен", e));
-    }
-}, { once: true });
 
 function playBeep(freq, duration) {
     if (!audioContext) return;
@@ -63,14 +52,22 @@ function startRingtone(isCaller) {
 }
 function stopRingtone() { if (ringtoneInterval) clearInterval(ringtoneInterval); }
 
-// Плавное воспроизведение аудио из очереди
+// Очередь аудио с защитой от зависания
 function playNextAudio() {
     if (audioQueue.length === 0) { isPlaying = false; return; }
     isPlaying = true;
     const audioData = audioQueue.shift();
-    const audio = new Audio("data:" + audioData.mimeType + ";base64," + audioData.audio.split(',')[1]);
-    audio.onended = playNextAudio;
-    audio.play().catch(e => { console.warn('Audio play error', e); playNextAudio(); });
+    try {
+        const audio = new Audio("data:" + audioData.mimeType + ";base64," + audioData.audio.split(',')[1]);
+        audio.onended = playNextAudio;
+        audio.onerror = playNextAudio; // Если битый кусок, пропускаем
+        audio.play().catch(e => { 
+            console.warn('Audio play error', e); 
+            playNextAudio(); 
+        });
+    } catch(e) {
+        playNextAudio();
+    }
 }
 
 function connectSocket() {
@@ -137,8 +134,10 @@ function showScreen(id) {
 }
 function goToList() { showScreen('screen-list'); cleanupCall(); }
 
-function initiateCall(targetId, targetName) {
+async function initiateCall(targetId, targetName) {
     initAudioContext();
+    await ensureMicrophone(); // Запрашиваем мик в момент клика!
+    
     const target = allUsers.find(u => String(u.telegram_id) === String(targetId));
     currentCall = { peer: { id: targetId, name: targetName, photoUrl: target?.photo_url, username: target?.username }, role: 'caller', status: 'ringing' };
     setAvatar('out-avatar', 'out-avatar-ph', target?.photo_url);
@@ -148,9 +147,12 @@ function initiateCall(targetId, targetName) {
     startRingtone(true);
 }
 
-function goToActiveCall(isSyklonit) {
+async function goToActiveCall(isSyklonit) {
     stopRingtone();
     if (!currentCall) return;
+    
+    await ensureMicrophone(); // Запрашиваем мик в момент ответа!
+    
     currentCall.status = isSyklonit ? 'syklonit' : 'active';
     setAvatar('active-avatar', 'active-avatar-ph', currentCall.peer.photoUrl);
     document.getElementById('active-name').innerText = currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
@@ -187,12 +189,12 @@ document.getElementById('syklonit-active-btn').addEventListener('click', () => {
 });
 
 async function ensureMicrophone() {
-    if (activeStream) return true;
+    if (activeStream && activeStream.active) return true;
     try {
         activeStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         return true;
     } catch (e) {
-        showToast('РАЗРЕШИТЕ МИКРОФОН В БРАУЗЕРЕ!');
+        showToast('РАЗРЕШИТЕ ДОСТУП К МИКРОФОНУ!');
         return false;
     }
 }
@@ -213,16 +215,20 @@ async function startMediaRecorder() {
     const hasMic = await ensureMicrophone();
     if (!hasMic) return;
     
-    let mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
-    mediaRecorder = new MediaRecorder(activeStream, { mimeType });
-    mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0 && currentCall && currentCall.status === 'active') {
-            const reader = new FileReader();
-            reader.onloadend = () => socket.emit('call:audio-chunk', { callId: currentCall.callId, audio: reader.result, mimeType });
-            reader.readAsDataURL(e.data);
-        }
-    };
-    mediaRecorder.start(1000);
+    try {
+        let mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
+        mediaRecorder = new MediaRecorder(activeStream, { mimeType });
+        mediaRecorder.ondataavailable = (e) => {
+            if (e.data.size > 0 && currentCall && currentCall.status === 'active') {
+                const reader = new FileReader();
+                reader.onloadend = () => socket.emit('call:audio-chunk', { callId: currentCall.callId, audio: reader.result, mimeType });
+                reader.readAsDataURL(e.data);
+            }
+        };
+        mediaRecorder.start(1000);
+    } catch(e) {
+        showToast('Ошибка запуска записи');
+    }
 }
 
 function startSpeechRecognition() {
@@ -239,7 +245,9 @@ function startSpeechRecognition() {
         };
         speechRecognition.onend = () => { if (currentCall && currentCall.status === 'syklonit') try { speechRecognition.start(); } catch (_) {} };
         speechRecognition.start();
-    } catch (e) {}
+    } catch (e) {
+        showToast('Ошибка микрофона STT');
+    }
 }
 
 function speakText(text, distorted) {
@@ -328,8 +336,10 @@ function resetDrag() {
     currentX = 0; currentY = 0; dragBtn.classList.add('snap-back');
     dragBtn.style.transform = 'translate(-50%, -50%)'; resetDragStyle();
 }
-function respondIncoming(action) {
+async function respondIncoming(action) {
     if (!currentCall) return;
+    if (action === 'answer' || action === 'syklonit') await ensureMicrophone(); // Запрашиваем мик!
+    
     socket.emit('call:respond', { callId: currentCall.callId, action });
     if (action === 'reject') { cleanupCall(); goToList(); }
     else if (action === 'answer') goToActiveCall(false);
