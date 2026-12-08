@@ -1,4 +1,4 @@
-// ⚠️ ОБЯЗАТЕЛЬНО ПРОВЕРЬ АКТУАЛЬНОСТЬ ССЫЛКИ (с wss://)
+// ⚠️ ОБЯЗАТЕЛЬНО ПРОВЕРЬ АКТУАЛЬНОСТЬ ССЫЛКИ ИЗ КОНСОЛИ PTERODACTYL
 const SERVER_URL = 'wss://considerable-henry-johns-leone.trycloudflare.com'; 
 
 let socket = null;
@@ -6,47 +6,13 @@ let tgUser = null;
 let allUsers = [];
 let currentCall = null;
 let speechRecognition = null;
+let sttWatchdog = null; // Таймер для перезапуска микрофона
 let mediaRecorder = null;
 let activeStream = null;
+const remoteAudio = new Audio(); // Единый плеер для iOS
 
 const tg = window.Telegram?.WebApp;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-
-// ==================== ФУНКЦИЯ ИСКАЖЕНИЯ ТЕКСТА ====================
-function scrambleText(text) {
-    if (!text) return "";
-    let words = text.split(' ');
-    let result = [];
-    
-    // 15% шанс добавить "коч голда" в начало
-    if (Math.random() < 0.15) result.push("коч голда");
-
-    for (let word of words) {
-        // 10% шанс заменить слово на "коч голда"
-        if (word.length > 2 && Math.random() < 0.1) {
-            result.push("коч голда");
-            continue;
-        }
-        
-        // Перемешиваем буквы (оставляем первую и последнюю на месте для узнаваемости)
-        if (word.length > 3 && Math.random() < 0.8) {
-            let chars = word.split('');
-            let middle = chars.slice(1, -1);
-            // Алгоритм Фишера-Йетса для перемешивания
-            for (let i = middle.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1));
-                [middle[i], middle[j]] = [middle[j], middle[i]];
-            }
-            word = chars[0] + middle.join('') + chars[chars.length - 1];
-        }
-        result.push(word);
-    }
-
-    // 15% шанс добавить "коч голда" в конец
-    if (Math.random() < 0.15) result.push("коч голда");
-
-    return result.join(' ');
-}
 
 // ==================== ИНИЦИАЛИЗАЦИЯ TELEGRAM ====================
 if (tg) {
@@ -108,7 +74,10 @@ function connectSocket() {
         }
     });
 
-    socket.on('call:syklonit-activated', () => setSyklonitMode(true));
+    socket.on('call:syklonit-activated', () => {
+        setSyklonitMode(true);
+        restartMic(); // Перезапускаем микрофон при смене режима
+    });
     
     socket.on('call:ended', () => {
         showToast('Звонок завершён');
@@ -116,26 +85,47 @@ function connectSocket() {
         goToList();
     });
     
-    // Прием текста от собеседника
     socket.on('call:text-received', (data) => {
-        let textToSpeak = data.text;
-        const isDistorted = data.distorted || currentCall?.status === 'syklonit';
-        
-        // Если включен режим сыклонита, искажаем текст
-        if (isDistorted) {
-            textToSpeak = scrambleText(textToSpeak);
+        // Если пришел искаженный текст (режим сыклонить)
+        if (data.distorted) {
+            let scrambled = scrambleText(data.text);
+            speakText(scrambled, true);
+        } else {
+            speakText(data.text, false);
         }
-        
-        speakText(textToSpeak, isDistorted);
     });
     
     socket.on('call:audio-received', (data) => {
         try {
-            // Воспроизведение сырых аудио-чанков (iOS)
-            const audio = new Audio(data.audio);
-            audio.play().catch(e => console.warn('Audio play error:', e));
+            remoteAudio.src = data.audio;
+            remoteAudio.play().catch(e => console.warn('Audio play error:', e));
         } catch (e) { console.error('Audio decode error:', e); }
     });
+}
+
+// ==================== ФУНКЦИЯ ПЕРЕМЕШИВАНИЯ ТЕКСТА ====================
+function scrambleText(text) {
+    if (!text) return '';
+    
+    // 15% шанс, что вместо фразы будет "Коч Голда"
+    if (Math.random() < 0.15) return 'Коч Голда';
+    
+    let words = text.split(' ');
+    let result = words.map(word => {
+        if (word.length < 3) return word; // Короткие слова не трогаем
+        let letters = word.split('');
+        // Алгоритм Фишера-Йетса для перемешивания
+        for (let i = letters.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [letters[i], letters[j]] = [letters[j], letters[i]];
+        }
+        return letters.join('');
+    });
+    
+    // 20% шанс добавить "Коч Голда" в конец фразы
+    if (Math.random() < 0.20) result.push('Коч Голда');
+    
+    return result.join(' ');
 }
 
 // ==================== УПРАВЛЕНИЕ ЭКРАНАМИ ====================
@@ -210,8 +200,6 @@ function goToActiveCall(isSyklonit) {
     document.getElementById('active-name').innerText = currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
     showScreen('screen-active');
     setSyklonitMode(isSyklonit);
-    
-    // Запускаем микрофон
     startAudioStreaming();
 }
 
@@ -223,11 +211,6 @@ function setSyklonitMode(on) {
         document.getElementById('dual-buttons').style.display = 'none';
         document.getElementById('single-button').style.display = 'flex';
         document.getElementById('active-status').innerText = '☠️ Сыклонит...';
-        
-        // Принудительно перезапускаем микрофон при входе в этот режим
-        if (!speechRecognition && !isIOS) startSpeechRecognition();
-        if (!mediaRecorder && isIOS) startRecording();
-        
     } else {
         document.body.classList.remove('syklonit-mode');
         document.getElementById('dual-buttons').style.display = 'flex';
@@ -248,6 +231,7 @@ document.getElementById('syklonit-active-btn').addEventListener('click', () => {
     if (!currentCall) return;
     socket.emit('call:syklonit', { callId: currentCall.callId });
     setSyklonitMode(true);
+    restartMic(); // Перезапускаем микрофон, чтобы точно не отвалился
 });
 
 function endCall() {
@@ -355,19 +339,26 @@ function respondIncoming(action) {
 
 // ==================== АУДИО И МИКРОФОН ====================
 function startAudioStreaming() {
-    // Отключаем повторный запуск, если уже работает
-    if (activeStream && speechRecognition) return;
-
     startRecording();
-    
-    if (!isIOS && ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window)) {
+    if (!isIOS) {
         startSpeechRecognition();
     }
+}
+
+function restartMic() {
+    if (speechRecognition) {
+        try { speechRecognition.stop(); } catch (_) {}
+    }
+    if (!isIOS) startSpeechRecognition();
 }
 
 function startSpeechRecognition() {
     try {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+            showToast('Ваш браузер не поддерживает распознавание речи');
+            return;
+        }
         speechRecognition = new SR();
         speechRecognition.continuous = true;
         speechRecognition.interimResults = false;
@@ -379,31 +370,40 @@ function startSpeechRecognition() {
                 socket.emit('call:text', { callId: currentCall.callId, text });
             }
         };
-        
+
         speechRecognition.onerror = (e) => {
             console.warn('STT error:', e.error);
-            // Если произошла ошибка (например, нет интернета), пробуем перезапустить
-            if (e.error === 'network' && currentCall) {
-                setTimeout(() => { try { speechRecognition.start(); } catch(_){} }, 1000);
+            if (e.error === 'not-allowed' || e.error === 'audio-capture') {
+                showToast('Разрешите доступ к микрофону в настройках!');
             }
         };
-        
-        speechRecognition.onend = () => { 
-            // Автоматический перезапуск, если звонок все еще идет
+
+        speechRecognition.onend = () => {
             if (currentCall) { 
                 try { speechRecognition.start(); } catch (_) {} 
-            } 
+            }
         };
-        
+
         speechRecognition.start();
-    } catch (e) { console.warn('STT not available', e); }
+
+        // Watchdog: каждые 5 секунд проверяем, не отвалился ли микрофон
+        if (sttWatchdog) clearInterval(sttWatchdog);
+        sttWatchdog = setInterval(() => {
+            if (currentCall && speechRecognition) {
+                try { speechRecognition.start(); } catch (_) {} // Насильно пингуем
+            }
+        }, 5000);
+
+    } catch (e) { 
+        console.warn('STT not available', e); 
+        showToast('Ошибка запуска микрофона');
+    }
 }
 
 async function startRecording() {
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         activeStream = stream;
-        
         if (isIOS) {
             let mimeType = 'audio/mp4';
             if (!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'audio/webm';
@@ -421,7 +421,7 @@ async function startRecording() {
         }
     } catch (e) { 
         console.warn('Mic access denied:', e); 
-        showToast('Нет доступа к микрофону!');
+        showToast('Доступ к микрофону запрещен!');
     }
 }
 
@@ -430,32 +430,16 @@ function speakText(text, distorted = false) {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ru-RU';
-    if (distorted) { 
-        u.pitch = 0.1; 
-        u.rate = 0.7; // Чуть быстрее, чтобы звучало безумнее
-        u.volume = 1; 
-    }
-    else { 
-        u.pitch = 1; 
-        u.rate = 1; 
-        u.volume = 1; 
-    }
+    if (distorted) { u.pitch = 0.1; u.rate = 0.6; u.volume = 1; } // Жуткий голос
+    else { u.pitch = 1; u.rate = 1; u.volume = 1; } // Нормальный
     speechSynthesis.speak(u);
 }
 
 function cleanupCall() {
-    if (speechRecognition) { 
-        try { speechRecognition.stop(); } catch (_) {} 
-        speechRecognition = null; 
-    }
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') { 
-        try { mediaRecorder.stop(); } catch (_) {} 
-        mediaRecorder = null; 
-    }
-    if (activeStream) { 
-        activeStream.getTracks().forEach(t => t.stop()); 
-        activeStream = null; 
-    }
+    if (sttWatchdog) { clearInterval(sttWatchdog); sttWatchdog = null; }
+    if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch (_) {} mediaRecorder = null; }
+    if (activeStream) { activeStream.getTracks().forEach(t => t.stop()); activeStream = null; }
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     document.body.classList.remove('syklonit-mode');
     currentCall = null;
