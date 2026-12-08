@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://government-lawn-chest-fathers.trycloudflare.com'; 
+const SERVER_URL = 'wss://horizon-happiness-develops-hour.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
@@ -14,10 +14,9 @@ let pc = null;
 let localStream = null;
 
 const tg = window.Telegram?.WebApp;
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
-// Создаем аудио-элемент для WebRTC прямо в коде
+// Аудио-элемент для WebRTC
 const remoteAudio = document.createElement('audio');
 remoteAudio.id = 'remote-audio';
 remoteAudio.autoplay = true;
@@ -36,7 +35,12 @@ function initAudioContext() {
     if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
     if (audioContext.state === 'suspended') audioContext.resume();
 }
-document.body.addEventListener('pointerdown', initAudioContext, { once: true });
+
+// Разблокировка звука
+document.body.addEventListener('pointerdown', () => {
+    initAudioContext();
+    if (remoteAudio) remoteAudio.play().catch(()=>{});
+}, { once: true });
 
 function playBeep(freq, duration) {
     if (!audioContext) return;
@@ -59,6 +63,35 @@ function startRingtone(isCaller) {
 }
 function stopRingtone() { if (ringtoneInterval) clearInterval(ringtoneInterval); }
 
+// --- WEBRTC ---
+async function setupWebRTC() {
+    if (pc) return;
+    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    
+    try {
+        if (!localStream) {
+            localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+        localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+    } catch(e) {
+        showToast('РАЗРЕШИТЕ МИКРОФОН В БРАУЗЕРЕ!');
+        console.error("Mic Error:", e);
+    }
+
+    pc.ontrack = (event) => {
+        console.log("🎤 WebRTC Track received!");
+        if (remoteAudio.srcObject !== event.streams[0]) {
+            remoteAudio.srcObject = event.streams[0];
+        }
+    };
+
+    pc.onicecandidate = (event) => {
+        if (event.candidate && currentCall) {
+            socket.emit('webrtc-ice', { callId: currentCall.callId, candidate: event.candidate });
+        }
+    };
+}
+
 function connectSocket() {
     socket = io(SERVER_URL, { reconnection: true });
 
@@ -69,6 +102,7 @@ function connectSocket() {
     });
 
     socket.on('call:incoming', (data) => {
+        console.log("Incoming call!", data);
         currentCall = { callId: data.callId, peer: data.caller, role: 'callee', status: 'ringing' };
         setAvatar('in-avatar', 'in-avatar-ph', data.caller.photoUrl);
         document.getElementById('in-name').innerText = data.caller.username ? '@' + data.caller.username : data.caller.firstName;
@@ -89,8 +123,8 @@ function connectSocket() {
         speakText(textToSpeak, data.distorted);
     });
 
-    // --- WEBRTC СИГНАЛИНГ НА КЛИЕНТЕ ---
     socket.on('webrtc-offer', async (offer) => {
+        console.log("Received WebRTC Offer");
         await setupWebRTC();
         await pc.setRemoteDescription(new RTCSessionDescription(offer));
         const answer = await pc.createAnswer();
@@ -99,6 +133,7 @@ function connectSocket() {
     });
 
     socket.on('webrtc-answer', async (answer) => {
+        console.log("Received WebRTC Answer");
         if (pc) await pc.setRemoteDescription(new RTCSessionDescription(answer));
     });
 
@@ -113,30 +148,6 @@ document.addEventListener('visibilitychange', () => {
         cleanupCall(); goToList();
     }
 });
-
-async function setupWebRTC() {
-    if (pc) return;
-    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    
-    try {
-        localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
-    } catch(e) {
-        showToast('РАЗРЕШИТЕ МИКРОФОН В БРАУЗЕРЕ!');
-    }
-
-    pc.ontrack = (event) => {
-        if (remoteAudio.srcObject !== event.streams[0]) {
-            remoteAudio.srcObject = event.streams[0];
-        }
-    };
-
-    pc.onicecandidate = (event) => {
-        if (event.candidate && currentCall) {
-            socket.emit('webrtc-ice', { callId: currentCall.callId, candidate: event.candidate });
-        }
-    };
-}
 
 function scrambleText(text) {
     if (!text) return '';
@@ -160,7 +171,7 @@ function goToList() { showScreen('screen-list'); cleanupCall(); }
 
 async function initiateCall(targetId, targetName) {
     initAudioContext();
-    const callId = `call_${Date.now()}_${tgUser.id}`; // Генерируем ID сразу
+    const callId = `call_${Date.now()}_${tgUser.id}`; 
     const target = allUsers.find(u => String(u.telegram_id) === String(targetId));
     
     currentCall = { callId, peer: { id: targetId, name: targetName, photoUrl: target?.photo_url, username: target?.username }, role: 'caller', status: 'ringing' };
@@ -169,8 +180,16 @@ async function initiateCall(targetId, targetName) {
     document.getElementById('out-name').innerText = targetName;
     showScreen('screen-outgoing');
     
-    // Создаем WebRTC оффер
+    // 1. Запрашиваем микрофон
     await setupWebRTC();
+    
+    if (!localStream) {
+        showToast('Нет доступа к микрофону!');
+        goToList();
+        return;
+    }
+
+    // 2. Создаем Offer и отправляем на сервер
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
 
@@ -187,12 +206,9 @@ async function goToActiveCall(isSyklonit) {
     document.getElementById('active-name').innerText = currentCall.peer.name || currentCall.peer.firstName || 'Собеседник';
     showScreen('screen-active');
     
-    if (!pc) await setupWebRTC(); // Инициализируем вебртс для приемщика
-    
     setSyklonitMode(isSyklonit);
 }
 
-// 👇 УПРАВЛЕНИЕ РЕЖИМАМИ (WebRTC vs STT) 👇
 function setSyklonitMode(on) {
     if (!currentCall) return;
     currentCall.status = on ? 'syklonit' : 'active';
@@ -203,7 +219,6 @@ function setSyklonitMode(on) {
         document.getElementById('single-button').style.display = 'flex';
         document.getElementById('active-status').innerText = '☠️ Сыклонит...';
         
-        // Отключаем микрофон в WebRTC
         if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = false);
         startSpeechRecognition();
     } else {
@@ -212,7 +227,6 @@ function setSyklonitMode(on) {
         document.getElementById('single-button').style.display = 'none';
         document.getElementById('active-status').innerText = 'В звонке';
         
-        // Включаем микрофон в WebRTC
         if (localStream) localStream.getAudioTracks().forEach(t => t.enabled = true);
         if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
     }
