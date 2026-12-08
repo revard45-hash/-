@@ -1,5 +1,5 @@
-// ⚠️ ОБЯЗАТЕЛЬНО ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://jeremy-assume-warehouse-algebra.trycloudflare.com/'; 
+// ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
+const SERVER_URL = 'wss://cameron-reed-water-sku.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
@@ -10,6 +10,10 @@ let activeStream = null;
 let audioContext = null;
 let ringtoneInterval = null;
 
+// Очередь для плавного воспроизведения звука
+const audioQueue = [];
+let isPlaying = false;
+
 const tg = window.Telegram?.WebApp;
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
@@ -17,25 +21,24 @@ const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/
 if (tg) {
     tg.expand();
     tg.ready();
-    if (isMobile) {
-        try { tg.requestFullscreen(); } catch(e) {}
-    }
+    if (isMobile) { try { tg.requestFullscreen(); } catch(e) {} }
     tgUser = tg.initDataUnsafe?.user || null;
 } else {
     tgUser = { id: 'dev_123', first_name: 'Dev', username: 'devuser' };
 }
 
+// Аудио-контекст и запрос микрофона на ПК
 function initAudioContext() {
     if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
     if (audioContext.state === 'suspended') audioContext.resume();
 }
-// Разблокировка звука и запрос микрофона по первому клику (нужно для ПК)
+
 document.body.addEventListener('pointerdown', () => {
     initAudioContext();
     if (!activeStream) {
         navigator.mediaDevices.getUserMedia({ audio: true })
-            .then(stream => { activeStream = stream; console.log("Микрофон разрешен"); })
-            .catch(e => console.warn("Микрофон запрещен", e));
+            .then(stream => { activeStream = stream; console.log("✅ Микрофон разрешен"); })
+            .catch(e => console.warn("❌ Микрофон запрещен", e));
     }
 }, { once: true });
 
@@ -59,6 +62,16 @@ function startRingtone(isCaller) {
     }, isCaller ? 4000 : 1500);
 }
 function stopRingtone() { if (ringtoneInterval) clearInterval(ringtoneInterval); }
+
+// Плавное воспроизведение аудио из очереди
+function playNextAudio() {
+    if (audioQueue.length === 0) { isPlaying = false; return; }
+    isPlaying = true;
+    const audioData = audioQueue.shift();
+    const audio = new Audio("data:" + audioData.mimeType + ";base64," + audioData.audio.split(',')[1]);
+    audio.onended = playNextAudio;
+    audio.play().catch(e => { console.warn('Audio play error', e); playNextAudio(); });
+}
 
 function connectSocket() {
     socket = io(SERVER_URL, { reconnection: true });
@@ -92,8 +105,8 @@ function connectSocket() {
 
     socket.on('call:audio-received', (data) => {
         if (currentCall?.status === 'syklonit') return;
-        const audio = new Audio("data:" + data.mimeType + ";base64," + data.audio.split(',')[1]);
-        audio.play().catch(() => {});
+        audioQueue.push(data);
+        if (!isPlaying) playNextAudio();
     });
 }
 
@@ -186,7 +199,7 @@ async function ensureMicrophone() {
 
 function startAudioSystem() {
     if (currentCall.status === 'syklonit') {
-        if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+        if (mediaRecorder && mediaRecorder.state !== 'inactive') { try{mediaRecorder.stop()}catch(e){} }
         startSpeechRecognition();
     } else {
         if (speechRecognition) { try { speechRecognition.stop(); } catch(_){} }
@@ -240,6 +253,7 @@ function speakText(text, distorted) {
 
 function cleanupCall() {
     stopRingtone();
+    audioQueue.length = 0; isPlaying = false;
     if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
     if (mediaRecorder && mediaRecorder.state !== 'inactive') { try { mediaRecorder.stop(); } catch (_) {} mediaRecorder = null; }
     if ('speechSynthesis' in window) speechSynthesis.cancel();
