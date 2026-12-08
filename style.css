@@ -32,11 +32,12 @@ body, html {
 }
 .screen.active { display: flex; opacity: 1; }
 
-/* Меню опущено вниз за счет safe-area-inset-top */
+/* 👇 ГЛАВНОЕ МЕНЮ ОПУЩЕНО НА 1 СМ (40px) ВНИЗ 👇 */
 #screen-list { 
     justify-content: flex-start; 
-    padding-top: calc(20px + env(safe-area-inset-top)); 
+    padding-top: calc(60px + env(safe-area-inset-top)); 
 }
+
 .list-header { width: 100%; max-width: 500px; padding: 0 20px; margin-bottom: 20px; }
 .list-header h1 { font-size: 32px; margin: 0 0 20px; font-weight: 700; }
 
