@@ -1,5 +1,5 @@
 // ⚠️ ОБЯЗАТЕЛЬНО ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://ТУТ_ТВОЯ_ССЫЛКА.trycloudflare.com'; 
+const SERVER_URL = 'wss://jeremy-assume-warehouse-algebra.trycloudflare.com/'; 
 
 let socket = null;
 let tgUser = null;
@@ -29,7 +29,15 @@ function initAudioContext() {
     if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
     if (audioContext.state === 'suspended') audioContext.resume();
 }
-document.body.addEventListener('click', initAudioContext, { once: true });
+// Разблокировка звука и запрос микрофона по первому клику (нужно для ПК)
+document.body.addEventListener('pointerdown', () => {
+    initAudioContext();
+    if (!activeStream) {
+        navigator.mediaDevices.getUserMedia({ audio: true })
+            .then(stream => { activeStream = stream; console.log("Микрофон разрешен"); })
+            .catch(e => console.warn("Микрофон запрещен", e));
+    }
+}, { once: true });
 
 function playBeep(freq, duration) {
     if (!audioContext) return;
