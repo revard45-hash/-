@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://views-relative-unique-disposition.trycloudflare.com'; 
+const SERVER_URL = 'wss://evanescence-perfect-varieties-types.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
@@ -9,19 +9,18 @@ let speechRecognition = null;
 let audioContext = null;
 let ringtoneInterval = null;
 
-// 👇 ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ДЛЯ МИКРОФОНА 👇
-let globalMicStream = null; // Сохраняем поток навсегда
+// WebRTC (для обычного звука)
 let pc = null;
+let globalMicStream = null;
 
 const tg = window.Telegram?.WebApp;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
-// Создаем аудио элемент
 const remoteAudio = document.createElement('audio');
 remoteAudio.id = 'remote-audio';
 remoteAudio.autoplay = true;
 remoteAudio.playsInline = true;
-remoteAudio.volume = 1.0;
 document.body.appendChild(remoteAudio);
 
 if (tg) {
@@ -38,21 +37,20 @@ function initAudioContext() {
     if (audioContext.state === 'suspended') audioContext.resume();
     if (remoteAudio) remoteAudio.play().catch(()=>{});
 }
-
 document.body.addEventListener('pointerdown', initAudioContext);
 
-// 👇 ФУНКЦИЯ ЗАПРОСА МИКРОФОНА СТРОГО 1 РАЗ 👇
 async function ensureMic() {
     if (globalMicStream && globalMicStream.active) return true;
     try {
         globalMicStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
         return true;
     } catch (err) {
-        showToast('ОШИБКА: Разрешите микрофон в настройках браузера!');
+        showToast('РАЗРЕШИТЕ МИКРОФОН В БРАУЗЕРЕ!');
         return false;
     }
 }
 
+// --- ЗВУКИ ---
 function playBeep(freq, duration) {
     if (!audioContext) return;
     const osc = audioContext.createOscillator();
@@ -77,15 +75,8 @@ function stopRingtone() { if (ringtoneInterval) clearInterval(ringtoneInterval);
 // --- WEBRTC ---
 async function setupWebRTC() {
     if (pc) return;
-    
-    // Обновленные STUN/TURN сервера
     pc = new RTCPeerConnection({
-        iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:global.stun.twilio.com:3478' },
-            { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-            { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' }
-        ]
+        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
     });
     
     const hasMic = await ensureMic();
@@ -94,7 +85,6 @@ async function setupWebRTC() {
     }
 
     pc.ontrack = (event) => {
-        console.log("🎤 WebRTC Track received!");
         if (remoteAudio.srcObject !== event.streams[0]) {
             remoteAudio.srcObject = event.streams[0];
             remoteAudio.play().catch(e => console.error("Autoplay blocked", e));
@@ -105,11 +95,6 @@ async function setupWebRTC() {
         if (event.candidate && currentCall) {
             socket.emit('webrtc-ice', { callId: currentCall.callId, candidate: event.candidate });
         }
-    };
-    
-    pc.oniceconnectionstatechange = () => {
-        console.log("ICE State:", pc.iceConnectionState);
-        // Убрали ложный вызов ошибки, чтобы не пугать пользователя
     };
 }
 
@@ -138,9 +123,14 @@ function connectSocket() {
     socket.on('call:syklonit-activated', () => setSyklonitMode(true));
     socket.on('call:ended', () => { showToast('Звонок завершён'); cleanupCall(); goToList(); });
 
+    // 👇 ПРИЕМ ТЕКСТА И ОЗВУЧКА (СЫКЛОНИТЬ) 👇
     socket.on('call:text-received', (data) => {
-        let textToSpeak = data.distorted ? scrambleText(data.text) : data.text;
-        speakText(textToSpeak, data.distorted);
+        if (data.distorted) {
+            let scrambled = scrambleText(data.text);
+            speakText(scrambled, true); // Жуткий голос
+        } else {
+            speakText(data.text, false); // Обычный голос
+        }
     });
 
     socket.on('webrtc-offer', async (offer) => {
@@ -167,6 +157,7 @@ document.addEventListener('visibilitychange', () => {
     }
 });
 
+// 👇 ФУНКЦИЯ ПЕРЕМЕШИВАНИЯ ТЕКСТА 👇
 function scrambleText(text) {
     if (!text) return '';
     if (Math.random() < 0.15) return 'Коч Голда';
@@ -174,7 +165,10 @@ function scrambleText(text) {
     let result = words.map(w => {
         if (w.length < 3) return w;
         let l = w.split('');
-        for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; }
+        for (let i = l.length - 1; i > 0; i--) { 
+            const j = Math.floor(Math.random() * (i + 1)); 
+            [l[i], l[j]] = [l[j], l[i]]; 
+        }
         return l.join('');
     });
     if (Math.random() < 0.20) result.push('Коч Голда');
@@ -231,16 +225,29 @@ function setSyklonitMode(on) {
         document.getElementById('single-button').style.display = 'flex';
         document.getElementById('active-status').innerText = '☠️ Сыклонит...';
         
+        // Выключаем WebRTC микрофон
         if (globalMicStream) globalMicStream.getAudioTracks().forEach(t => t.enabled = false);
-        startSpeechRecognition();
+        
+        // Включаем распознавание речи (STT)
+        if (isIOS) {
+            showToast('iOS не поддерживает распознавание речи! Вы только слышите.');
+        } else {
+            startSpeechRecognition();
+        }
     } else {
         document.body.classList.remove('syklonit-mode');
         document.getElementById('dual-buttons').style.display = 'flex';
         document.getElementById('single-button').style.display = 'none';
         document.getElementById('active-status').innerText = 'В звонке';
         
+        // Включаем WebRTC микрофон обратно
         if (globalMicStream) globalMicStream.getAudioTracks().forEach(t => t.enabled = true);
-        if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
+        
+        // Выключаем STT
+        if (speechRecognition) { 
+            try { speechRecognition.stop(); } catch (_) {} 
+            speechRecognition = null; 
+        }
     }
 }
 
@@ -269,10 +276,11 @@ async function respondIncoming(action) {
     else if (action === 'syklonit') goToActiveCall(true);
 }
 
+// 👇 ЗАПУСК РАСПОЗНАВАНИЯ РЕЧИ 👇
 function startSpeechRecognition() {
     try {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) return showToast('Нет поддержки распознавания речи!');
+        if (!SR) return showToast('Ваш браузер не поддерживает распознавание!');
         
         speechRecognition = new SR();
         speechRecognition.continuous = true;
@@ -282,6 +290,7 @@ function startSpeechRecognition() {
         speechRecognition.onresult = (e) => {
             const text = e.results[e.results.length - 1][0].transcript;
             if (text && currentCall && currentCall.status === 'syklonit') {
+                // Отправляем чистый текст на сервер, он перемешается на той стороне
                 socket.emit('call:text', { callId: currentCall.callId, text });
             }
         };
@@ -291,22 +300,27 @@ function startSpeechRecognition() {
             }
         };
         speechRecognition.start();
-    } catch (e) {}
+    } catch (e) {
+        showToast('Ошибка включения микрофона');
+    }
 }
 
+// 👇 ОЗВУЧКА ТЕКСТА (TTS) 👇
 function speakText(text, distorted) {
     if (!('speechSynthesis' in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = 'ru-RU';
-    if (distorted) { u.pitch = 0.1; u.rate = 0.6; }
+    if (distorted) { 
+        u.pitch = 0.1; // Жуткий низкий голос
+        u.rate = 0.6;  // Медленно
+    }
     speechSynthesis.speak(u);
 }
 
 function cleanupCall() {
     stopRingtone();
     if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
-    // НЕ отключаем globalMicStream здесь! Он остается в памяти.
     if (pc) { pc.close(); pc = null; }
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     document.body.classList.remove('syklonit-mode');
