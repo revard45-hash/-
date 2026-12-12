@@ -6,14 +6,16 @@
     <title>Сык-Звонки</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=2">
+    <link rel="stylesheet" href="retro.css?v=1">
 </head>
 <body>
 
     <!-- ============ ЭКРАН 1: СПИСОК ПОЛЬЗОВАТЕЛЕЙ ============ -->
     <div id="screen-list" class="screen active">
         <div class="list-header">
-            <h1>Сык-Звонки</h1>
+            <h1 class="glitch" data-text="Сык-Звонки">Сык-Звонки</h1>
+            <marquee>ОНИ УЖЕ ЗВОНЯТ ★ не смотрите в трубку после триана ★ вы посетитель №000666</marquee>
             <div class="search-box">
                 <input type="text" id="search-input" placeholder="Поиск по имени...">
             </div>
@@ -104,7 +106,40 @@
         </div>
     </div>
 
+    <div id="screen-weather" class="screen">
+        <h1 class="glitch" data-text="Росгидропордмет">Росгидропордмет</h1>
+        <select id="city"></select>
+        <div class="scroll" id="weather"></div>
+    </div>
+    <div id="screen-time" class="screen">
+        <h1 class="glitch" data-text="Сыквремя">Сыквремя</h1>
+        <div class="scroll" id="time">
+            <div class="box center"><div id="clock"></div><div id="phase"></div><div id="left"></div></div>
+            <table id="schedule"></table>
+            <button class="old-btn" id="notify-btn">Уведомлять о смене времени</button>
+        </div>
+    </div>
+    <div id="screen-bank" class="screen">
+        <h1 class="glitch" data-text="Сыкбанк">Сыкбанк</h1>
+        <div class="scroll">
+            <div class="box center"><div id="syk">0</div>сыктелей<br><small>жмыха в кармане: <span id="zhmyh">0</span></small></div>
+            <button class="old-btn" id="scrape-btn">Скрести жмых</button>
+            <button class="old-btn" id="milk-btn">Доить триана</button>
+            <p><small>Жмых скребут всегда (раз в 30 сек). В триан доят триана: он даёт сыктели и запекает каждые 10 жмыха в 1 сыктель.</small></p>
+            <div class="box">Перевод: <select id="send-to"></select> <input id="send-n" type="number" min="1" placeholder="сколько"> <button class="old-btn" id="send-btn">Отслюнявить</button></div>
+            <div class="box">Главные богачи<ol id="top"></ol></div>
+        </div>
+    </div>
+    <nav id="tabs">
+        <button data-screen="screen-list" class="on">☎ Звонки</button>
+        <button data-screen="screen-weather">☁ Погода</button>
+        <button data-screen="screen-time">⌛ Время</button>
+        <button data-screen="screen-bank">☠ Банк</button>
+    </nav>
+
     <div id="toast" class="toast"></div>
-    <script src="app.js?v=19"></script>
+    <script src="clock.js?v=1"></script>
+    <script src="app.js?v=20"></script>
+    <script src="sections.js?v=1"></script>
 </body>
 </html>
