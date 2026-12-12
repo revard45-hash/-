@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://evanescence-perfect-varieties-types.trycloudflare.com'; 
+const SERVER_URL = 'wss://calls-tax-copied-dublin.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
