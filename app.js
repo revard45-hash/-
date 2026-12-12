@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://calls-tax-copied-dublin.trycloudflare.com'; 
+const SERVER_URL = 'wss://evanescence-perfect-varieties-types.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
@@ -18,6 +18,8 @@ const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/
 if (tg) {
     tg.expand();
     tg.ready();
+    // чтобы слайд вниз не сворачивал мини-приложение (iPhone)
+    try { tg.disableVerticalSwipes(); } catch (_) {}
     if (isMobile) { try { tg.requestFullscreen(); } catch(e) {} }
     tgUser = tg.initDataUnsafe?.user || null;
 } else {
@@ -90,6 +92,30 @@ function stopAudio() {
     if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
     playing.forEach(s => { try { s.stop(); } catch (_) {} });
     playing = []; playAt = 0;
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+}
+
+// Тупой голос: фразы играют по очереди и громче обычного
+let sayChain = Promise.resolve();
+function playSay({ audio, rate, text }) {
+    const call = currentCall;
+    if (!call || !audioContext) return;
+    if (!audio) {
+        if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(text); u.lang = 'ru-RU'; u.rate = rate; speechSynthesis.speak(u); }
+        return;
+    }
+    sayChain = sayChain.then(() => new Promise((done) => audioContext.decodeAudioData(audio.slice(0), (buf) => {
+        if (currentCall !== call) return done();
+        const src = audioContext.createBufferSource(), gain = audioContext.createGain();
+        src.buffer = buf; src.playbackRate.value = rate; gain.gain.value = 2;
+        src.connect(gain); gain.connect(audioContext.destination);
+        playAt = Math.max(playAt, audioContext.currentTime + 0.05);
+        src.start(playAt);
+        playAt += buf.duration / rate;
+        playing.push(src);
+        src.onended = () => { playing = playing.filter(s => s !== src); };
+        done();
+    }, done)));
 }
 
 function playPcm({ pcm, rate, phrase }) {
@@ -136,6 +162,7 @@ function connectSocket() {
     socket.on('call:syklonit-activated', () => setSyklonitMode(true));
     socket.on('call:ended', () => { if (currentCall) { showToast('Звонок завершён'); goToList(); } });
     socket.on('audio', playPcm);
+    socket.on('say', playSay);
     socket.on('note', showToast);
     socket.on('disconnect', () => { if (currentCall) { showToast('Связь потеряна'); goToList(); } });
 }
@@ -143,6 +170,7 @@ function connectSocket() {
 function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.getElementById(id).classList.add('active');
+    document.body.classList.toggle('in-call', ['screen-outgoing', 'screen-incoming', 'screen-active'].includes(id));
 }
 function goToList() { showScreen('screen-list'); cleanupCall(); }
 
@@ -233,6 +261,10 @@ const labelSyklonit = document.getElementById('label-syklonit');
 
 let isDragging = false, startX, startY, currentX = 0, currentY = 0, lockedAxis = null;
 const MAX_X = 120, MAX_Y = 75, DEADZONE = 25;
+
+// iOS: не отдаём жест перетаскивания самому Telegram
+const incoming = document.getElementById('screen-incoming');
+['touchstart', 'touchmove'].forEach(t => incoming.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
 
 dragBtn.addEventListener('pointerdown', (e) => {
     initAudioContext();
