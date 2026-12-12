@@ -5,23 +5,15 @@ let socket = null;
 let tgUser = null;
 let allUsers = [];
 let currentCall = null;
-let speechRecognition = null; 
 let audioContext = null;
 let ringtoneInterval = null;
 
-// WebRTC (для обычного звука)
-let pc = null;
-let globalMicStream = null;
+// Звук идёт через сервер
+let micStream = null, micNodes = null, workletReady = null;
+let playAt = 0, playing = [];
 
 const tg = window.Telegram?.WebApp;
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
 const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-
-const remoteAudio = document.createElement('audio');
-remoteAudio.id = 'remote-audio';
-remoteAudio.autoplay = true;
-remoteAudio.playsInline = true;
-document.body.appendChild(remoteAudio);
 
 if (tg) {
     tg.expand();
@@ -33,22 +25,13 @@ if (tg) {
 }
 
 function initAudioContext() {
+    // чтобы iPhone играл звук даже с выключенным звонком
+    try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (_) {}
     if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioContext.state === 'suspended') audioContext.resume();
-    if (remoteAudio) remoteAudio.play().catch(()=>{});
+    if (audioContext.state !== 'running') audioContext.resume();
 }
 document.body.addEventListener('pointerdown', initAudioContext);
-
-async function ensureMic() {
-    if (globalMicStream && globalMicStream.active) return true;
-    try {
-        globalMicStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-        return true;
-    } catch (err) {
-        showToast('РАЗРЕШИТЕ МИКРОФОН В БРАУЗЕРЕ!');
-        return false;
-    }
-}
+document.body.addEventListener('click', initAudioContext);
 
 // --- ЗВУКИ ---
 function playBeep(freq, duration) {
@@ -72,30 +55,59 @@ function startRingtone(isCaller) {
 }
 function stopRingtone() { if (ringtoneInterval) clearInterval(ringtoneInterval); }
 
-// --- WEBRTC ---
-async function setupWebRTC() {
-    if (pc) return;
-    pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
-    });
-    
-    const hasMic = await ensureMic();
-    if (hasMic && globalMicStream) {
-        globalMicStream.getTracks().forEach(track => pc.addTrack(track, globalMicStream));
+// --- МИКРОФОН И ДИНАМИК ---
+async function startMic() {
+    if (micStream) return true;
+    try {
+        initAudioContext();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        workletReady = workletReady || audioContext.audioWorklet.addModule('pcm-worklet.js?v=1');
+        await workletReady;
+        // пока ждали разрешение, звонок могли отменить
+        if (!currentCall || micStream) { stream.getTracks().forEach(t => t.stop()); return !!micStream; }
+        micStream = stream;
+        const source = audioContext.createMediaStreamSource(stream);
+        const node = new AudioWorkletNode(audioContext, 'pcm');
+        const mute = audioContext.createGain();
+        mute.gain.value = 0;
+        source.connect(node); node.connect(mute); mute.connect(audioContext.destination);
+        node.port.onmessage = (e) => {
+            if (currentCall && currentCall.status !== 'ringing' && socket.connected)
+                socket.emit('audio', { callId: currentCall.callId, pcm: e.data });
+        };
+        micNodes = [source, node, mute];
+        return true;
+    } catch (err) {
+        console.error(err);
+        workletReady = null;
+        showToast('РАЗРЕШИТЕ МИКРОФОН В БРАУЗЕРЕ!');
+        return false;
     }
+}
 
-    pc.ontrack = (event) => {
-        if (remoteAudio.srcObject !== event.streams[0]) {
-            remoteAudio.srcObject = event.streams[0];
-            remoteAudio.play().catch(e => console.error("Autoplay blocked", e));
-        }
-    };
+function stopAudio() {
+    if (micNodes) { micNodes[1].port.onmessage = null; micNodes.forEach(n => n.disconnect()); micNodes = null; }
+    if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+    playing.forEach(s => { try { s.stop(); } catch (_) {} });
+    playing = []; playAt = 0;
+}
 
-    pc.onicecandidate = (event) => {
-        if (event.candidate && currentCall) {
-            socket.emit('webrtc-ice', { callId: currentCall.callId, candidate: event.candidate });
-        }
-    };
+function playPcm({ pcm, rate, phrase }) {
+    if (!audioContext || !currentCall) return;
+    const ints = new Int16Array(pcm);
+    const buf = audioContext.createBuffer(1, ints.length, rate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < ints.length; i++) ch[i] = ints[i] / 32768;
+    const now = audioContext.currentTime;
+    if (playAt < now) playAt = now + 0.12;            // небольшой запас от рывков
+    else if (!phrase && playAt > now + 0.8) return;   // не даём задержке копиться
+    const src = audioContext.createBufferSource();
+    src.buffer = buf;
+    src.connect(audioContext.destination);
+    src.start(playAt);
+    playAt += buf.duration;
+    playing.push(src);
+    src.onended = () => { playing = playing.filter(s => s !== src); };
 }
 
 function connectSocket() {
@@ -115,64 +127,17 @@ function connectSocket() {
     });
 
     socket.on('call:response', (data) => {
+        if (!currentCall || data.callId !== currentCall.callId) return;
         stopRingtone();
         if (data.action === 'answer' || data.action === 'syklonit') goToActiveCall(data.action === 'syklonit');
-        else if (data.action === 'reject') { showToast('Отклонен'); cleanupCall(); goToList(); }
+        else { showToast(data.action === 'busy' ? 'Занято' : 'Отклонен'); goToList(); }
     });
 
     socket.on('call:syklonit-activated', () => setSyklonitMode(true));
-    socket.on('call:ended', () => { showToast('Звонок завершён'); cleanupCall(); goToList(); });
-
-    // 👇 ПРИЕМ ТЕКСТА И ОЗВУЧКА (СЫКЛОНИТЬ) 👇
-    socket.on('call:text-received', (data) => {
-        if (data.distorted) {
-            let scrambled = scrambleText(data.text);
-            speakText(scrambled, true); // Жуткий голос
-        } else {
-            speakText(data.text, false); // Обычный голос
-        }
-    });
-
-    socket.on('webrtc-offer', async (offer) => {
-        if (!pc) await setupWebRTC();
-        await pc.setRemoteDescription(new RTCSessionDescription(offer));
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('webrtc-answer', { callId: currentCall.callId, answer });
-    });
-
-    socket.on('webrtc-answer', async (answer) => {
-        if (pc) await pc.setRemoteDescription(new RTCSessionDescription(answer));
-    });
-
-    socket.on('webrtc-ice', async (candidate) => {
-        if (pc) await pc.addIceCandidate(new RTCIceCandidate(candidate));
-    });
-}
-
-document.addEventListener('visibilitychange', () => {
-    if (document.hidden && currentCall) {
-        if (currentCall.callId) socket.emit('call:end', { callId: currentCall.callId });
-        cleanupCall(); goToList();
-    }
-});
-
-// 👇 ФУНКЦИЯ ПЕРЕМЕШИВАНИЯ ТЕКСТА 👇
-function scrambleText(text) {
-    if (!text) return '';
-    if (Math.random() < 0.15) return 'Коч Голда';
-    let words = text.split(' ');
-    let result = words.map(w => {
-        if (w.length < 3) return w;
-        let l = w.split('');
-        for (let i = l.length - 1; i > 0; i--) { 
-            const j = Math.floor(Math.random() * (i + 1)); 
-            [l[i], l[j]] = [l[j], l[i]]; 
-        }
-        return l.join('');
-    });
-    if (Math.random() < 0.20) result.push('Коч Голда');
-    return result.join(' ');
+    socket.on('call:ended', () => { if (currentCall) { showToast('Звонок завершён'); goToList(); } });
+    socket.on('audio', playPcm);
+    socket.on('note', showToast);
+    socket.on('disconnect', () => { if (currentCall) { showToast('Связь потеряна'); goToList(); } });
 }
 
 function showScreen(id) {
@@ -191,12 +156,10 @@ async function initiateCall(targetId, targetName) {
     document.getElementById('out-name').innerText = targetName;
     showScreen('screen-outgoing');
     
-    await setupWebRTC();
-    if (!globalMicStream) { showToast('Нет доступа к микрофону!'); goToList(); return; }
-
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    socket.emit('call:initiate', { targetId, callId, offer });
+    const ok = await startMic();
+    if (currentCall?.callId !== callId) return;
+    if (!ok) { goToList(); return; }
+    socket.emit('call:initiate', { targetId, callId });
     startRingtone(true);
 }
 
@@ -210,8 +173,6 @@ async function goToActiveCall(isSyklonit) {
     showScreen('screen-active');
     
     initAudioContext();
-    if (remoteAudio) remoteAudio.play().catch(()=>{});
-
     setSyklonitMode(isSyklonit);
 }
 
@@ -225,29 +186,12 @@ function setSyklonitMode(on) {
         document.getElementById('single-button').style.display = 'flex';
         document.getElementById('active-status').innerText = '☠️ Сыклонит...';
         
-        // Выключаем WebRTC микрофон
-        if (globalMicStream) globalMicStream.getAudioTracks().forEach(t => t.enabled = false);
-        
-        // Включаем распознавание речи (STT)
-        if (isIOS) {
-            showToast('iOS не поддерживает распознавание речи! Вы только слышите.');
-        } else {
-            startSpeechRecognition();
-        }
     } else {
         document.body.classList.remove('syklonit-mode');
         document.getElementById('dual-buttons').style.display = 'flex';
         document.getElementById('single-button').style.display = 'none';
         document.getElementById('active-status').innerText = 'В звонке';
         
-        // Включаем WebRTC микрофон обратно
-        if (globalMicStream) globalMicStream.getAudioTracks().forEach(t => t.enabled = true);
-        
-        // Выключаем STT
-        if (speechRecognition) { 
-            try { speechRecognition.stop(); } catch (_) {} 
-            speechRecognition = null; 
-        }
     }
 }
 
@@ -258,71 +202,25 @@ document.getElementById('cancel-call-btn').addEventListener('click', endCall);
 document.getElementById('syklonit-active-btn').addEventListener('click', () => {
     if (!currentCall) return;
     socket.emit('call:syklonit', { callId: currentCall.callId });
-    setSyklonitMode(true);
 });
 
 async function respondIncoming(action) {
     if (!currentCall) return;
-    
-    if (action === 'answer' || action === 'syklonit') {
-        initAudioContext();
-        remoteAudio.play().catch(()=>{}); 
-        await setupWebRTC(); 
+    const callId = currentCall.callId;
+    if (action !== 'reject') {
+        stopRingtone();
+        const ok = await startMic();
+        if (currentCall?.callId !== callId) return;
+        if (!ok) { resetDrag(); return; }
     }
-    
-    socket.emit('call:respond', { callId: currentCall.callId, action });
-    if (action === 'reject') { cleanupCall(); goToList(); }
-    else if (action === 'answer') goToActiveCall(false);
-    else if (action === 'syklonit') goToActiveCall(true);
-}
-
-// 👇 ЗАПУСК РАСПОЗНАВАНИЯ РЕЧИ 👇
-function startSpeechRecognition() {
-    try {
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) return showToast('Ваш браузер не поддерживает распознавание!');
-        
-        speechRecognition = new SR();
-        speechRecognition.continuous = true;
-        speechRecognition.interimResults = false;
-        speechRecognition.lang = 'ru-RU';
-        
-        speechRecognition.onresult = (e) => {
-            const text = e.results[e.results.length - 1][0].transcript;
-            if (text && currentCall && currentCall.status === 'syklonit') {
-                // Отправляем чистый текст на сервер, он перемешается на той стороне
-                socket.emit('call:text', { callId: currentCall.callId, text });
-            }
-        };
-        speechRecognition.onend = () => { 
-            if (currentCall && currentCall.status === 'syklonit') {
-                try { speechRecognition.start(); } catch (_) {} 
-            }
-        };
-        speechRecognition.start();
-    } catch (e) {
-        showToast('Ошибка включения микрофона');
-    }
-}
-
-// 👇 ОЗВУЧКА ТЕКСТА (TTS) 👇
-function speakText(text, distorted) {
-    if (!('speechSynthesis' in window)) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = 'ru-RU';
-    if (distorted) { 
-        u.pitch = 0.1; // Жуткий низкий голос
-        u.rate = 0.6;  // Медленно
-    }
-    speechSynthesis.speak(u);
+    socket.emit('call:respond', { callId, action });
+    if (action === 'reject') goToList();
+    else goToActiveCall(action === 'syklonit');
 }
 
 function cleanupCall() {
     stopRingtone();
-    if (speechRecognition) { try { speechRecognition.stop(); } catch (_) {} speechRecognition = null; }
-    if (pc) { pc.close(); pc = null; }
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    stopAudio();
     document.body.classList.remove('syklonit-mode');
     currentCall = null;
 }
@@ -359,6 +257,8 @@ dragBtn.addEventListener('pointermove', (e) => {
     dragBtn.style.transform = `translate(calc(-50% + ${currentX}px), calc(-50% + ${currentY}px))`;
     updateDragColors();
 }, { passive: false });
+
+dragBtn.addEventListener('pointercancel', () => { isDragging = false; resetDrag(); });
 
 dragBtn.addEventListener('pointerup', (e) => {
     if (!isDragging) return;
