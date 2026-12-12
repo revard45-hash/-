@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://default-anime-occasional-womens.trycloudflare.com'; 
+const SERVER_URL = 'wss://ban-senate-containers-ought.trycloudflare.com'; 
 
 let socket = null;
 let tgUser = null;
