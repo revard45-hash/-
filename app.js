@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://boston-cdna-active-bold.trycloudflare.com';
+const SERVER_URL = 'wss://vid-column-hanging-refine.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
@@ -163,6 +163,7 @@ function connectSocket() {
     socket.on('call:ended', () => { if (currentCall) { showToast('Звонок завершён'); goToList(); } });
     socket.on('audio', playPcm);
     socket.on('say', playSay);
+    socket.on('voice:ready', voiceReady);
     socket.on('note', showToast);
     socket.on('disconnect', () => { if (currentCall) { showToast('Связь потеряна'); goToList(); } });
 }
@@ -204,8 +205,25 @@ async function goToActiveCall(isSyklonit) {
     setSyklonitMode(isSyklonit);
 }
 
+// Заставка «настраиваю связь»: висит, пока сервер не готов, но не меньше 1,5 с
+const linking = document.getElementById('linking');
+let linkingSince = 0, linkingTimer = null;
+function showLinking(on) {
+    clearTimeout(linkingTimer);
+    if (on) linkingSince = Date.now();
+    linking.classList.toggle('show', on);
+}
+function voiceReady(ok) {
+    if (!linking.classList.contains('show')) return;
+    linkingTimer = setTimeout(() => {
+        showLinking(false);
+        if (!ok) showToast('Тупой голос не загрузился');
+    }, Math.max(0, 1500 - (Date.now() - linkingSince)));
+}
+
 function setSyklonitMode(on) {
     if (!currentCall) return;
+    showLinking(on);
     currentCall.status = on ? 'syklonit' : 'active';
     
     if (on) {
@@ -249,6 +267,7 @@ async function respondIncoming(action) {
 }
 
 function cleanupCall() {
+    showLinking(false);
     stopRingtone();
     stopAudio();
     Spooky.stop();
