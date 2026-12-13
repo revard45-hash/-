@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://ban-senate-containers-ought.trycloudflare.com'; 
+const SERVER_URL = 'wss://five-obj-sacred-annie.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
@@ -210,12 +210,14 @@ function setSyklonitMode(on) {
     
     if (on) {
         document.body.classList.add('syklonit-mode');
+        Spooky.start();
         document.getElementById('dual-buttons').style.display = 'none';
         document.getElementById('single-button').style.display = 'flex';
         document.getElementById('active-status').innerText = '☠️ Сыклонит...';
         
     } else {
         document.body.classList.remove('syklonit-mode');
+        Spooky.stop();
         document.getElementById('dual-buttons').style.display = 'flex';
         document.getElementById('single-button').style.display = 'none';
         document.getElementById('active-status').innerText = 'В звонке';
@@ -249,6 +251,7 @@ async function respondIncoming(action) {
 function cleanupCall() {
     stopRingtone();
     stopAudio();
+    Spooky.stop();
     document.body.classList.remove('syklonit-mode');
     currentCall = null;
 }
