@@ -41,24 +41,36 @@ function tick() {
     const t = Clock.now();
     $('clock').textContent = `${hh(t.hour)}:${String(Math.floor((t.hour % 1) * 60)).padStart(2, '0')}`;
     $('phase').textContent = `${t.phase.icon} ${t.phase.name}`;
-    $('left').textContent = `до смены ${Math.floor(t.left / 3600)} ч ${Math.floor(t.left / 60) % 60} мин ${t.left % 60} с (настоящих)`;
+    $('left').textContent = `до смены ${Math.floor(t.left / 3600)} ч ${Math.floor(t.left / 60) % 60} мин ${t.left % 60} с`;
     document.querySelectorAll('#schedule tr').forEach((r) => r.classList.toggle('now', Number(r.dataset.from) === t.phase.from));
 }
 tick(); setInterval(tick, 1000);
 
-// --- БАНК ---
+// --- БАНК И ФЕРМА ---
+const clockText = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} ч ` : '') + `${Math.floor(s / 60) % 60} мин ${s % 60} с`;
+function render(s) {
+    $('syk').textContent = s.syk;
+    $('notify-btn').textContent = s.notify ? '🔔 Уведомления включены (выключить)' : 'Уведомлять о смене времени';
+    $('triann').textContent = s.triann ? '👁️ Сейчас триан: ручной сбор даёт вдвое!' : 'В триан ручной сбор даёт вдвое.';
+    const chosen = $('seed').value;
+    $('seed').innerHTML = s.plants.map((p) => `<option value="${p.key}">${p.name}: семена ${p.cost}, растёт ${clockText(p.sec)}, даёт ${p.sell}</option>`).join('');
+    if (chosen) $('seed').value = chosen;
+    $('beds').innerHTML = s.beds.map((b, i) => !b
+        ? `<button class="old-btn" data-do="farm:plant" data-bed="${i}">🕳️ Пустая грядка: посадить</button>`
+        : b.left ? `<button class="old-btn" disabled>🌱 ${b.name}: ${clockText(b.left)}</button>`
+        : `<button class="old-btn" data-do="farm:harvest" data-bed="${i}">🥀 ${b.name} созрел: выдрать</button>`).join('');
+    $('shop').innerHTML = s.shop.map((x) => `<button class="old-btn" data-do="farm:buy" data-item="${x.key}" ${x.price === null || s.syk < x.price ? 'disabled' : ''}>${x.name}: ${x.price === null ? 'куплено' : x.price}</button>`).join('');
+}
 function ask(event, data) {
     if (!socket?.connected) return showToast('Нет связи с сервером');
-    socket.emit(event, data || null, (s) => {
-        $('syk').textContent = s.syk; $('zhmyh').textContent = s.zhmyh;
-        $('milk-btn').disabled = !s.canMilk;
-        $('notify-btn').textContent = s.notify ? '🔔 Уведомления включены (выключить)' : 'Уведомлять о смене времени';
-        $('top').innerHTML = s.top.map((u) => `<li>${esc(u.name)}: ${u.syk}</li>`).join('');
-        if (s.msg) showToast(s.msg);
-    });
+    socket.emit(event, data || null, (s) => { render(s); if (s.msg) showToast(s.msg); });
 }
-$('scrape-btn').onclick = () => ask('bank:scrape');
-$('milk-btn').onclick = () => ask('bank:milk');
+$('screen-bank').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-do]');
+    if (b) ask(b.dataset.do, { bed: Number(b.dataset.bed), plant: $('seed').value, item: b.dataset.item });
+});
+// пока открыта ферма, таймеры обновляются сами
+setInterval(() => { if ($('screen-bank').classList.contains('active') && socket?.connected) ask('bank:get'); }, 3000);
 $('notify-btn').onclick = () => ask('time:notify');
 $('send-btn').onclick = () => ask('bank:send', { to: $('send-to').value, amount: Number($('send-n').value) });
 
