@@ -55,15 +55,13 @@ function render(s) {
     const chosen = $('seed').value;
     $('seed').innerHTML = s.plants.map((p) => `<option value="${p.key}">${p.name}: семена ${p.cost}, растёт ${clockText(p.sec)}, даёт ${p.sell}</option>`).join('');
     if (chosen) $('seed').value = chosen;
-    $('beds').innerHTML = s.beds.map((b, i) => !b
-        ? `<button class="old-btn" data-do="farm:plant" data-bed="${i}">🕳️ Пустая грядка: посадить</button>`
-        : b.left ? `<button class="old-btn" disabled>🌱 ${b.name}: ${clockText(b.left)}</button>`
-        : `<button class="old-btn" data-do="farm:harvest" data-bed="${i}">🥀 ${b.name} созрел: выдрать</button>`).join('');
+    drawBeds(s);
+    drawGames(s);
     $('shop').innerHTML = s.shop.map((x) => `<button class="old-btn" data-do="farm:buy" data-item="${x.key}" ${x.price === null || s.syk < x.price ? 'disabled' : ''}>${x.name}: ${x.price === null ? 'куплено' : x.price}</button>`).join('');
 }
-function ask(event, data) {
+function ask(event, data, then) {
     if (!socket?.connected) return showToast('Нет связи с сервером');
-    socket.emit(event, data || null, (s) => { render(s); if (s.msg) showToast(s.msg); });
+    socket.emit(event, data || null, (s) => { render(s); then?.(s); if (s.msg) showToast(s.msg); });
 }
 $('screen-bank').addEventListener('click', (e) => {
     const b = e.target.closest('[data-do]');
