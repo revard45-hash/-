@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://five-obj-sacred-annie.trycloudflare.com';
+const SERVER_URL = 'wss://boston-cdna-active-bold.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
