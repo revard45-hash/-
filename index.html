@@ -6,7 +6,7 @@
     <title>Бобожир-связь</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=4">
+    <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 
@@ -127,7 +127,9 @@
         <h1 class="glitch" data-text="Сыкбанк">Сыкбанк</h1>
         <div class="scroll">
             <div class="box center"><div id="syk">0</div>сыктелей<br><small id="triann"></small></div>
-            <div class="box">Ферма имени Бобожира<select id="seed"></select><div id="beds"></div></div>
+            <div class="box">Ферма имени Бобожира<select id="seed"></select><div id="machines"></div><div id="beds"></div></div>
+            <div class="box center">Болото<div id="pond"><span class="float">🎈</span><span class="mark">❗</span></div><button class="old-btn" id="cast-btn">Закинуть в болото</button><small>Жми «тянуть», когда клюнет. Есть 2 секунды.</small></div>
+            <div class="box center">Ритуал триана<div id="runes"><button disabled>👁️</button><button disabled>🦷</button><button disabled>🕯️</button><button disabled>🐸</button></div><div id="rite-info"></div><button class="old-btn" id="rite-btn">Начать ритуал</button><small>Только в триан, одна попытка. Награда 40.</small></div>
             <div class="box">Лавка приборов<div id="shop"></div></div>
             <div class="box">Перевод: <select id="send-to"></select> <input id="send-n" type="number" min="1" placeholder="сколько"> <button class="old-btn" id="send-btn">Отслюнявить</button></div>
         </div>
@@ -142,6 +144,7 @@
     <script src="clock.js?v=2"></script>
     <script src="music.js?v=1"></script>
     <script src="app.js?v=23"></script>
-    <script src="sections.js?v=4"></script>
+    <script src="sections.js?v=5"></script>
+    <script src="visuals.js?v=1"></script>
 </body>
 </html>
