@@ -6,7 +6,7 @@
     <title>Бобожир-связь</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=3">
+    <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
@@ -77,6 +77,11 @@
             <div class="caller-name" id="active-name">...</div>
             <div class="caller-status" id="active-status">В звонке</div>
         </div>
+        <div id="linking" role="status">
+            <div class="spin">👁️</div>
+            <div>Настраиваю связь с Бобожиром<span class="dots"></span></div>
+            <div class="bar"><i></i></div>
+        </div>
         <div class="active-controls">
             <!-- Обычный режим: 2 кнопки -->
             <div class="dual-buttons" id="dual-buttons">
@@ -136,7 +141,7 @@
     <div id="toast" class="toast"></div>
     <script src="clock.js?v=2"></script>
     <script src="music.js?v=1"></script>
-    <script src="app.js?v=22"></script>
+    <script src="app.js?v=23"></script>
     <script src="sections.js?v=3"></script>
 </body>
 </html>
