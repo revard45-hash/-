@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://dust-skills-northwest-civilization.trycloudflare.com';
+const SERVER_URL = 'wss://authorization-guitars-september-authorized.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
