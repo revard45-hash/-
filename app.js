@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://authorization-guitars-september-authorized.trycloudflare.com';
+const SERVER_URL = 'wss://dod-lobby-inserted-medline.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
