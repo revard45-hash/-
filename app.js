@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://blend-rough-watching-symphony.trycloudflare.com';
+const SERVER_URL = 'wss://william-refresh-indianapolis-apart.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
