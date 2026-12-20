@@ -1,0 +1,310 @@
+// 3D-мир «Бобожир-погост». Роботы и лисы: бесплатные модели (см. CREDITS.txt), текстуры рисуются кодом
+const Game = (() => {
+    const screen = document.getElementById('screen-game');
+    const hud = document.getElementById('hud'), hint = document.getElementById('g-hint');
+    const actBtn = document.getElementById('g-act'), digBar = document.getElementById('g-dig');
+    const joy = document.getElementById('joy'), knob = joy.firstElementChild;
+    let T, renderer, scene, camera, torch, world, mine, running = false, raf = 0;
+    let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
+    let robot = null, fox = null, foxes = [], fdt = 0.016;
+    let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
+    const keys = {}, stick = { x: 0, z: 0 };
+
+    // ---------- текстуры (рисуются на лету) ----------
+    function tex(w, h, draw, rep) {
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const g = c.getContext('2d'); draw(g, w, h);
+        const t = new THREE.CanvasTexture(c);
+        t.magFilter = t.minFilter = THREE.NearestFilter;
+        if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); }
+        return t;
+    }
+    const noise = (g, w, h, n, colors) => { for (let i = 0; i < n; i++) { g.fillStyle = colors[i % colors.length]; g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3); } };
+    const blood = (g, w, h, n) => { for (let i = 0; i < n; i++) { const x = Math.random() * w, y = Math.random() * h, r = 4 + Math.random() * 14; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(120,0,0,.85)'); gr.addColorStop(1, 'rgba(120,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); } };
+    const cracks = (g, w, h, n) => { g.strokeStyle = '#111'; g.lineWidth = 1.5; for (let i = 0; i < n; i++) { let x = Math.random() * w, y = Math.random() * h; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 6; k++) g.lineTo(x += (Math.random() - .5) * 24, y += Math.random() * 16); g.stroke(); } };
+    function makeTextures() {
+        T = {
+            mud: tex(128, 128, (g, w, h) => { g.fillStyle = '#1a120c'; g.fillRect(0, 0, w, h); noise(g, w, h, 900, ['#0d0806', '#2a1c12', '#33261a', '#0a0a0a']); blood(g, w, h, 3); }, 28),
+            bark: tex(64, 128, (g, w, h) => { g.fillStyle = '#2b1e14'; g.fillRect(0, 0, w, h); for (let i = 0; i < 40; i++) { g.fillStyle = i % 2 ? '#150e08' : '#3a2a1c'; g.fillRect(Math.random() * w, 0, 2, h); } cracks(g, w, h, 4); }),
+            stone: tex(64, 96, (g, w, h) => { g.fillStyle = '#6b6a64'; g.fillRect(0, 0, w, h); noise(g, w, h, 300, ['#55554f', '#7d7c75', '#3f4a3a']); cracks(g, w, h, 3); g.fillStyle = '#222'; g.font = 'bold 14px serif'; g.textAlign = 'center'; g.fillText('R.I.P', w / 2, 36); g.fillText('БОБО', w / 2, 56); blood(g, w, h, 1); }),
+            face: tex(64, 64, (g, w, h) => { g.fillStyle = '#cfc6b0'; g.fillRect(0, 0, w, h); noise(g, w, h, 80, ['#b5ab94']); g.fillStyle = '#000'; g.beginPath(); g.ellipse(20, 26, 8, 10, 0, 0, 7); g.ellipse(44, 26, 8, 10, 0, 0, 7); g.fill(); g.fillStyle = '#d00'; g.fillRect(19, 28, 3, 3); g.fillRect(43, 28, 3, 3); g.strokeStyle = '#300'; g.lineWidth = 2; g.beginPath(); g.moveTo(14, 48); g.lineTo(50, 46); g.stroke(); for (let x = 16; x < 50; x += 6) { g.beginPath(); g.moveTo(x, 42); g.lineTo(x + 1, 52); g.stroke(); } }),
+            skin: tex(16, 16, (g, w, h) => { g.fillStyle = '#b9b09a'; g.fillRect(0, 0, w, h); noise(g, w, h, 20, ['#9a917c']); }),
+            cloth: (hue) => tex(32, 32, (g, w, h) => { g.fillStyle = `hsl(${hue},45%,28%)`; g.fillRect(0, 0, w, h); noise(g, w, h, 90, [`hsl(${hue},40%,18%)`, `hsl(${hue},40%,36%)`]); blood(g, w, h, 1); }),
+            dark: tex(32, 32, (g, w, h) => { g.fillStyle = '#050505'; g.fillRect(0, 0, w, h); noise(g, w, h, 60, ['#161616', '#0b0b0b']); }),
+            atm: tex(128, 128, (g, w, h) => { g.fillStyle = '#0a3d1c'; g.fillRect(0, 0, w, h); g.fillStyle = '#21a038'; g.fillRect(0, 0, w, 36); g.fillStyle = '#fff'; g.font = 'bold 17px sans-serif'; g.textAlign = 'center'; g.fillText('СБЕРБАНК', w / 2, 24); g.fillStyle = '#9f9'; g.font = '12px monospace'; g.fillText('ВНЕСИТЕ', w / 2, 62); g.fillText('СЫКТЕЛИ', w / 2, 80); g.fillStyle = '#000'; g.fillRect(34, 98, 60, 8); }),
+            rust: tex(64, 64, (g, w, h) => { g.fillStyle = '#5a3a2a'; g.fillRect(0, 0, w, h); noise(g, w, h, 400, ['#2a1a12', '#7a4a30', '#3a2a20', '#8a8a70']); cracks(g, w, h, 3); blood(g, w, h, 3); }),
+            ring: tex(8, 8, (g) => { g.fillStyle = '#21a038'; g.fillRect(0, 0, 8, 8); })
+        };
+    }
+    const mat = (map, extra) => new THREE.MeshLambertMaterial({ map, ...extra });
+
+    // ---------- модели ----------
+    function loadModels() {
+        return new Promise((resolve) => {
+            if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
+            const loader = new THREE.GLTFLoader(); let left = 2;
+            const done = () => { if (!--left) resolve(); };
+            loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
+            loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
+        });
+    }
+    // страшная окраска: ржавая текстура плюс цвет игрока
+    function dirty(model, color, mix) {
+        model.traverse((o) => {
+            if (!o.isMesh) return;
+            o.material = o.material.clone();
+            if (o.geometry.attributes.uv) o.material.map = T.rust;
+            o.material.color.lerp(color, mix);
+        });
+    }
+    function fitHeight(model, h) {
+        const box = new THREE.Box3().setFromObject(model), s = h / (box.max.y - box.min.y || 1);
+        model.scale.setScalar(s);
+    }
+    function robotHuman(hue, name) {
+        const g = new THREE.Group(), m = THREE.SkeletonUtils.clone(robot.scene);
+        fitHeight(m, 2.6); dirty(m, new THREE.Color().setHSL(hue / 360, 0.7, 0.28), 0.6); g.add(m);
+        const mixer = new THREE.AnimationMixer(m), clip = (n) => mixer.clipAction(THREE.AnimationClip.findByName(robot.animations, n));
+        const actions = { idle: clip('Idle'), walk: clip('Running') };
+        actions.idle.play();
+        const lb = label(name); lb.position.y = 3.5; g.add(lb);
+        g.userData = { mixer, actions, cur: 'idle', lb, name };
+        return g;
+    }
+    function makeFox(i) {
+        const m = THREE.SkeletonUtils.clone(fox.scene);
+        fitHeight(m, 1.6); dirty(m, new THREE.Color(0x990000), 0.5);
+        const mixer = new THREE.AnimationMixer(m);
+        mixer.clipAction(THREE.AnimationClip.findByName(fox.animations, 'Walk')).play();
+        const a = i * 1.7 + 0.5;
+        return { m, mixer, cx: Math.cos(a) * 25, cz: Math.sin(a) * 25, r: 6 + i * 2, sp: 0.15 + i * 0.03, ph: i * 2 };
+    }
+    function label(text) {
+        const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
+        sp.scale.set(2.8, 0.7, 1); sp.userData = { c, text: '' };
+        setLabel(sp, text); return sp;
+    }
+    function setLabel(sp, text) {
+        if (sp.userData.text === text) return;
+        sp.userData.text = text;
+        const g = sp.userData.c.getContext('2d'); g.clearRect(0, 0, 256, 64);
+        g.font = 'bold 26px "Times New Roman"'; g.textAlign = 'center'; g.lineWidth = 5; g.strokeStyle = '#000'; g.fillStyle = '#e8e0c0';
+        g.strokeText(text, 128, 40); g.fillText(text, 128, 40);
+        sp.material.map.needsUpdate = true;
+    }
+    function human(hue, name) {
+        if (robot) return robotHuman(hue, name);
+        const g = new THREE.Group(), cloth = mat(T.cloth(hue)), skin = mat(T.skin);
+        const part = (w, h, d, m, x, y, z) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); return p; };
+        const body = part(0.8, 1.0, 0.4, cloth, 0, 1.5, 0); body.rotation.x = 0.15;
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.66, 0.6), [skin, skin, skin, skin, mat(T.face), skin]); head.position.set(0, 2.3, 0.08); head.rotation.z = 0.08;
+        const limb = (w, h, m, x, y) => { const pv = new THREE.Group(); pv.position.set(x, y, 0); const b = part(w, h, w, m, 0, -h / 2, 0); pv.add(b); return pv; };
+        const armL = limb(0.24, 1.0, skin, -0.55, 1.95), armR = limb(0.24, 1.0, skin, 0.55, 1.95);
+        const legL = limb(0.3, 1.0, cloth, -0.2, 1.0), legR = limb(0.3, 1.0, cloth, 0.2, 1.0);
+        g.add(body, head, armL, armR, legL, legR);
+        const lb = label(name); lb.position.y = 3.2; g.add(lb);
+        g.userData = { armL, armR, legL, legR, lb, name };
+        return g;
+    }
+    function animateHuman(g, moving, t) {
+        const u = g.userData;
+        if (u.mixer) {
+            const want = moving ? 'walk' : 'idle';
+            if (u.cur !== want) { u.actions[want].reset().fadeIn(0.2).play(); u.actions[u.cur].fadeOut(0.2); u.cur = want; }
+            u.mixer.update(fdt);
+            return;
+        }
+        const s = moving ? Math.sin(t * 9) * 0.8 : 0;
+        u.armL.rotation.x = s; u.armR.rotation.x = -s; u.legL.rotation.x = -s; u.legR.rotation.x = s;
+        if (!moving) { u.armL.rotation.x = u.armR.rotation.x = -1.3 + Math.sin(t * 2) * 0.05; }   // руки вперёд, как зомби
+    }
+    function makeMonster() {
+        const g = new THREE.Group(), black = mat(T.dark);
+        const add = (geo, m, x, y, z) => { const p = new THREE.Mesh(geo, m); p.position.set(x, y, z); g.add(p); return p; };
+        add(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 6), black, 0, 2.2, 0);
+        const head = add(new THREE.SphereGeometry(0.4, 8, 6), black, 0, 3.7, 0); head.scale.set(0.8, 1.5, 0.8);
+        const eye = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+        add(new THREE.BoxGeometry(0.12, 0.06, 0.05), eye, -0.14, 3.75, 0.28); add(new THREE.BoxGeometry(0.12, 0.06, 0.05), eye, 0.14, 3.75, 0.28);
+        add(new THREE.BoxGeometry(0.1, 2.6, 0.1), black, -0.45, 2.6, 0.2).rotation.x = -0.25; add(new THREE.BoxGeometry(0.1, 2.6, 0.1), black, 0.45, 2.6, 0.2).rotation.x = -0.25;
+        add(new THREE.BoxGeometry(0.14, 1.9, 0.14), black, -0.15, 0.95, 0); add(new THREE.BoxGeometry(0.14, 1.9, 0.14), black, 0.15, 0.95, 0);
+        const l = new THREE.PointLight(0xff0000, 1.2, 9); l.position.y = 3; g.add(l);
+        return g;
+    }
+    function tree(rand) {
+        const g = new THREE.Group(), bark = mat(T.bark), h = 4 + rand() * 3;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.35, h, 6), bark); trunk.position.y = h / 2; g.add(trunk);
+        for (let i = 0; i < 4; i++) {
+            const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.12, 2.2, 5), bark);
+            b.position.set(Math.cos(i * 1.6) * 0.8, h * (0.55 + i * 0.1), Math.sin(i * 1.6) * 0.8);
+            b.rotation.set(Math.sin(i * 1.6) * 1.0, 0, -Math.cos(i * 1.6) * 1.0); g.add(b);
+        }
+        return g;
+    }
+    function mushroomMesh() {
+        const g = new THREE.Group();
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.35, 6), new THREE.MeshLambertMaterial({ color: 0xd8d0b0 })); stem.position.y = 0.17;
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 5, 0, 7, 0, 1.6), new THREE.MeshBasicMaterial({ color: 0x55ff99 })); cap.position.y = 0.33;
+        g.add(stem, cap); return g;
+    }
+
+    // ---------- мир ----------
+    function build(init) {
+        world = init;
+        renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: false });
+        scene = new THREE.Scene(); scene.background = new THREE.Color(0x070000); scene.fog = new THREE.FogExp2(0x070000, 0.04);
+        camera = new THREE.PerspectiveCamera(58, 1, 0.1, 120);
+        scene.add(new THREE.HemisphereLight(0x664466, 0x140404, 0.9));
+        const moonLight = new THREE.DirectionalLight(0xff5544, 0.45); moonLight.position.set(-20, 30, -20); scene.add(moonLight);
+        torch = new THREE.PointLight(0xffaa66, 1.1, 15); scene.add(torch);
+        const ground = new THREE.Mesh(new THREE.PlaneGeometry(130, 130), mat(T.mud)); ground.rotation.x = -Math.PI / 2; scene.add(ground);
+        const moon = new THREE.Mesh(new THREE.SphereGeometry(6, 12, 8), new THREE.MeshBasicMaterial({ color: 0xcc2222, fog: false })); moon.position.set(-50, 38, -70); scene.add(moon);
+        let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        for (let i = 0; i < 70; i++) {                      // мёртвые деревья, по краю гуще
+            const edge = i < 30, a = rand() * 6.28, r = edge ? world.size + 1 + rand() * 4 : rand() * world.size;
+            const x = edge ? Math.cos(a) * r : (rand() * 2 - 1) * world.size, z = edge ? Math.sin(a) * r : (rand() * 2 - 1) * world.size;
+            if (Math.hypot(x - world.atm[0], z - world.atm[1]) < 7 || Math.hypot(x - world.spawn[0], z - world.spawn[1]) < 4) continue;
+            const t = tree(rand); t.position.set(x, 0, z); scene.add(t);
+        }
+        world.graves.forEach(([x, z]) => {
+            const g = new THREE.Group();
+            const mound = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 2.4), mat(T.mud)); mound.position.y = 0.17;
+            const slab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 0.25), mat(T.stone)); slab.position.set(0, 0.75, -1.3); slab.rotation.z = (rand() - .5) * 0.3;
+            g.add(mound, slab); g.position.set(x, 0, z); scene.add(g); graveMeshes.push(slab);
+        });
+        // банкомат Сбербанка и безопасный круг
+        const [ax, az] = world.atm, atm = new THREE.Group();
+        const box = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.6, 1.1), [mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), new THREE.MeshBasicMaterial({ map: T.atm }), mat(null, { color: 0x14612b })]);
+        box.position.y = 1.3; atm.add(box); atm.position.set(ax, 0, az);
+        const glow = new THREE.PointLight(0x33ff66, 1.4, 12); glow.position.set(0, 2.5, 1.5); atm.add(glow); scene.add(atm);
+        const ring = new THREE.Mesh(new THREE.RingGeometry(world.safe - 0.3, world.safe, 40), new THREE.MeshBasicMaterial({ map: T.ring, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+        ring.rotation.x = -Math.PI / 2; ring.position.set(ax, 0.05, az); scene.add(ring);
+        if (fox) for (let i = 0; i < 4; i++) { const f = makeFox(i); scene.add(f.m); foxes.push(f); }
+        monster = makeMonster(); monster.position.set(22, 0, 22); scene.add(monster);
+        mine = human(0, 'Я'); scene.add(mine);
+        obj = { x: world.spawn[0], z: world.spawn[1], ry: 0 };
+        addEventListener('resize', resize); resize();
+    }
+    function resize() {
+        if (!renderer) return;
+        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = 0.6;   // низкое разрешение = «пиксельный» ужас и быстрее
+        renderer.setSize(w * k, h * k, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    }
+
+    // ---------- сеть ----------
+    function onState(s) {
+        state = s;
+        const seen = new Set();
+        for (const [id, x, z, ry, name, hue, dig, pocket] of s.p) {
+            seen.add(id);
+            if (id === tgUser?.id) continue;
+            let o = others.get(id);
+            if (!o) { o = { m: human(hue, name), x, z }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
+            Object.assign(o, { tx: x, tz: z, try: ry, dig, pocket, name });
+        }
+        for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.m); others.delete(id); }
+        const ids = new Set(s.u.map((u) => u[0]));
+        for (const [id, m] of mushrooms) if (!ids.has(id)) { scene.remove(m); mushrooms.delete(id); picked.delete(id); }
+        for (const [id, x, z] of s.u) if (!mushrooms.has(id)) { const m = mushroomMesh(); m.position.set(x, 0, z); scene.add(m); mushrooms.set(id, m); }
+        s.g.forEach((ready, i) => graveMeshes[i].material.color.setHex(ready ? 0xffffff : 0x552222));
+        monster.userData.t = s.m;
+    }
+    function onMe(m) {
+        info = { ...info, ...m };
+        if (m.tp) { obj.x = m.tp[0]; obj.z = m.tp[1]; }
+        if (m.msg) showToast(m.msg);
+        hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
+    }
+    const handlers = { 'world:state': onState, 'world:me': onMe, 'world:msg': (m) => showToast(m),
+        'world:dig': (d) => { digEnd = Date.now() + d.ms; },
+        'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
+
+    // ---------- цикл ----------
+    function frame(now) {
+        raf = requestAnimationFrame(frame);
+        const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; walk += dt; fdt = dt;
+        let ix = stick.x + (keys.d || keys.ArrowRight ? 1 : 0) - (keys.a || keys.ArrowLeft ? 1 : 0);
+        let iz = stick.z + (keys.s || keys.ArrowDown ? 1 : 0) - (keys.w || keys.ArrowUp ? 1 : 0);
+        const len = Math.hypot(ix, iz), moving = len > 0.15;
+        if (moving) {
+            const k = Math.min(1, len) / len * 5.2 * dt;
+            obj.x = Math.max(-world.size, Math.min(world.size, obj.x + ix * k)); obj.z = Math.max(-world.size, Math.min(world.size, obj.z + iz * k));
+            obj.ry = Math.atan2(ix, iz);
+        }
+        mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
+        setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
+        if (now - sent > 100) { sent = now; socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry }); }
+        for (const o of others.values()) {
+            o.m.position.x += (o.tx - o.m.position.x) * 0.25; o.m.position.z += (o.tz - o.m.position.z) * 0.25;
+            const mv = Math.hypot(o.tx - o.m.position.x, o.tz - o.m.position.z) > 0.05;
+            o.m.rotation.y = o.try; animateHuman(o.m, mv, walk);
+            setLabel(o.m.userData.lb, `${o.name}${o.pocket ? ' · ' + o.pocket : ''}`);
+        }
+        if (monster.userData.t) {
+            const [mx, mz] = monster.userData.t, dx = mx - monster.position.x, dz = mz - monster.position.z;
+            monster.position.x += dx * 0.2; monster.position.z += dz * 0.2;
+            if (Math.hypot(dx, dz) > 0.02) monster.rotation.y = Math.atan2(dx, dz);
+            monster.scale.y = 1 + Math.sin(now / 120) * 0.02;
+        }
+        for (const f of foxes) {   // лисы бродят кругами
+            const a = walk * f.sp + f.ph;
+            f.m.position.set(f.cx + Math.cos(a) * f.r, 0, f.cz + Math.sin(a) * f.r);
+            f.m.rotation.y = -a + Math.PI; f.mixer.update(dt);
+        }
+        for (const m of mushrooms.values()) m.children[1].position.y = 0.33 + Math.sin(now / 300 + m.position.x) * 0.03;
+        // грибы подбираются сами
+        for (const [id, m] of mushrooms) if (!picked.has(id) && Math.hypot(m.position.x - obj.x, m.position.z - obj.z) < 1.8) { picked.add(id); socket.emit('world:pick', { id }); }
+        // что можно сделать рядом
+        let act = null;
+        if (Math.hypot(obj.x - world.atm[0], obj.z - world.atm[1]) < 3.4) act = { text: `В банкомат Сбербанка (${info.pocket || 0})`, run: () => socket.emit('world:deposit') };
+        else world.graves.forEach(([x, z], i) => { if (!act && Math.hypot(obj.x - x, obj.z - z) < 3) act = { text: state?.g[i] ? 'Копать могилу (6 с)' : 'Могила пуста', run: () => socket.emit('world:dig', { i }) }; });
+        actBtn.style.display = act ? 'block' : 'none';
+        if (act) { actBtn.textContent = act.text; actBtn.onclick = act.run; }
+        digBar.style.display = digEnd ? 'block' : 'none';
+        if (digEnd) digBar.firstElementChild.style.width = `${Math.min(100, 100 - (digEnd - Date.now()) / 60)}%`;
+        const md = Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z);
+        hint.textContent = md < 10 ? 'БОБОЖИР РЯДОМ! БЕГИ К БАНКОМАТУ!' : 'Собирай грибы, копай могилы. Деньги попадут в банк только через банкомат.';
+        // камера и фонарь
+        const shake = md < 9 ? (9 - md) * 0.02 : 0;
+        camera.position.x += (obj.x - camera.position.x) * 0.12 + (Math.random() - .5) * shake; camera.position.z += (obj.z + 9.5 - camera.position.z) * 0.12; camera.position.y = 10 + (Math.random() - .5) * shake;
+        camera.lookAt(obj.x, 1, obj.z - 1);
+        torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = 1.0 + Math.random() * 0.25;
+        renderer.render(scene, camera);
+    }
+
+    // ---------- управление ----------
+    addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; keys[e.key] = true; });
+    addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; keys[e.key] = false; });
+    let jid = null;
+    const setStick = (e) => { const r = joy.getBoundingClientRect(); let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2); const d = Math.hypot(dx, dy), m = r.width / 2 - 20; if (d > m) { dx *= m / d; dy *= m / d; } stick.x = dx / m; stick.z = dy / m; knob.style.transform = `translate(${dx}px,${dy}px)`; };
+    joy.addEventListener('pointerdown', (e) => { jid = e.pointerId; joy.setPointerCapture(jid); setStick(e); });
+    joy.addEventListener('pointermove', (e) => { if (e.pointerId === jid) setStick(e); });
+    const stop = () => { jid = null; stick.x = stick.z = 0; knob.style.transform = ''; };
+    joy.addEventListener('pointerup', stop); joy.addEventListener('pointercancel', stop);
+    ['touchstart', 'touchmove'].forEach((t) => screen.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
+    document.getElementById('g-exit').onclick = () => document.querySelector('#tabs button').click();
+
+    function start() {
+        if (running || !socket?.connected) return;
+        running = true;
+        if (!T) makeTextures();
+        socket.emit('world:join', null, (init) => {
+            (world ? Promise.resolve() : loadModels()).then(() => {
+                if (!running) return socket.emit('world:leave');
+                if (!world) build(init); else resize();
+                Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
+                socket.emit('world:sync');
+                last = performance.now(); raf = requestAnimationFrame(frame);
+            });
+        });
+    }
+    function leave() {
+        if (!running) return;
+        running = false; cancelAnimationFrame(raf);
+        Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
+        socket.emit('world:leave'); stop();
+        if (monster) monster.userData.t = null;
+    }
+    new MutationObserver(() => (screen.classList.contains('active') ? start() : leave())).observe(screen, { attributes: true, attributeFilter: ['class'] });
+    return { start, leave };
+})();

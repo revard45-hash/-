@@ -1,0 +1,5 @@
+3D-модели (бесплатные):
+- Robot Expressive — Tomás Laulhé (Quaternius/Don McCurdy), лицензия CC0. Источник: репозиторий three.js, examples/models/gltf/RobotExpressive.
+- Fox — модель PixelMannen (CC0); риггинг и анимация @tomkranis (CC-BY 4.0); конвертация в glTF @AsoboStudio и @scurest. Источник: KhronosGroup/glTF-Sample-Models, 2.0/Fox.
+Библиотека: three.js r147 (MIT).
+Текстуры рисуются кодом прямо в игре.
