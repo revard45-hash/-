@@ -166,25 +166,15 @@ body.in-call #tabs { display: none; }
 .bar i { display: block; width: 40%; height: 100%; background: repeating-linear-gradient(90deg, #0f0 0 8px, transparent 8px 11px); animation: load 1.4s linear infinite; }
 @keyframes load { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 
-/* ферма, болото, ритуал */
-#beds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.bed { background: #160b04; border: 3px ridge #640; color: #cfe8a0; padding: 2px 4px 6px; font: inherit; }
-.bed svg { width: 100%; display: block; }
-.bed .bar { display: block; width: 100%; height: 8px; border-width: 1px; }
-.bed .bar i { animation: none; transition: width 1s linear; }
-.bed small { display: block; }
-.bed.ripe { border-color: #0f0; animation: ripe .5s infinite alternate; }
-@keyframes ripe { to { transform: rotate(3deg) scale(1.04); } }
-#beds.lamp .bed { box-shadow: inset 0 14px 20px rgba(200,80,255,.45); }
-#machines { font-size: 30px; width: max-content; animation: patrol 3s ease-in-out infinite alternate; }
-@keyframes patrol { to { transform: translateX(200px); } }
-#pond { position: relative; height: 90px; margin: 8px 0; overflow: hidden; background: repeating-linear-gradient(0deg, #12300f 0 8px, #1c4416 8px 14px); }
-#pond span { position: absolute; left: 45%; top: 25px; font-size: 30px; display: none; }
-#pond.wait .float, #pond.bite .float { display: block; animation: bob 1.4s ease-in-out infinite alternate; }
-@keyframes bob { to { transform: translateY(14px); } }
-#pond.bite .float { animation: bob .12s infinite alternate; }
-#pond.bite .mark { display: block; top: 0; left: 58%; }
-#runes { display: flex; gap: 6px; justify-content: center; margin: 8px 0; }
-#runes button { font-size: 30px; width: 62px; height: 62px; background: #200; border: 3px ridge #800; }
-#runes button.flash { background: #0f0; transform: scale(1.15); }
-@media (prefers-reduced-motion: reduce) { .bed.ripe, #machines { animation: none; } }
+/* 3D-игра */
+#screen-game { padding: 0 !important; touch-action: none; background: #000; }
+#gl { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+#hud { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 10px; color: #e8e0c0; text-shadow: 0 0 4px #000, 1px 1px #000; font-size: 18px; }
+#g-exit { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 10px; width: 44px; height: 44px; font-size: 20px; background: #200; color: #fff; border: 3px outset #888; }
+#g-hint { position: absolute; top: calc(48px + env(safe-area-inset-top)); left: 10px; right: 60px; color: #ff8a8a; font-size: 13px; text-shadow: 1px 1px #000; }
+#g-act { position: absolute; right: 14px; bottom: calc(60px + env(safe-area-inset-bottom)); width: 170px; display: none; margin: 0; }
+#g-dig { position: absolute; left: 20%; right: 20%; bottom: calc(190px + env(safe-area-inset-bottom)); height: 14px; border: 3px ridge #800; display: none; background: #000; }
+#g-dig i { display: block; height: 100%; width: 0; background: #0f0; }
+#joy { position: absolute; left: 14px; bottom: calc(40px + env(safe-area-inset-bottom)); width: 150px; height: 150px; border-radius: 50%; border: 3px ridge #800; background: rgba(40,0,0,.35); display: flex; align-items: center; justify-content: center; touch-action: none; }
+#joy i { width: 60px; height: 60px; border-radius: 50%; background: rgba(200,60,60,.6); border: 2px solid #fff3; pointer-events: none; }
+body.in-game #tabs { display: none; }
