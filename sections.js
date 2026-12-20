@@ -1,76 +1,163 @@
-// Разделы: погода, время, банк
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Бобожир-связь</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <link rel="stylesheet" href="style.css?v=6">
+</head>
+<body>
 
-// --- ПОГОДА (всё выдумано, но у всех одинаково) ---
-const CITIES = { 'Москвабад': -6, 'Санкт-Пордобург': -3, 'Сыктывкряк': -13, 'Бобостов-на-Дону': -2, 'Казань-Бальна': -9, 'Екатерингрыж': -12, 'Нинадосибирск': -15, 'Сочи-Жмочи': 8, 'Якутск-Анукастой': -38, 'Мурмяурманск': -8, 'Владижировосток': -9 };
-function dice(seed) {
-    let h = 2166136261;
-    for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
-    h ^= h >>> 15; h = Math.imul(h, 2246822507); h ^= h >>> 13;
-    return (h >>> 0) / 4294967296;
-}
-function forecast(city, date) {
-    const key = city + date.toDateString();
-    const summer = (1 - Math.cos((date.getMonth() / 12) * 2 * Math.PI)) / 2;
-    const heat = dice(key + 'h') < 0.08 ? 35 : 0;   // аномалия
-    const t = Math.round(CITIES[city] + summer * 28 + (dice(key) - 0.5) * 10 + heat);
-    const p = Math.round(dice(key + 'p') * 100);
-    const kind = p >= 72 ? ['pord', 'Пордично'] : t >= 20 ? ['hot', 'Жарко'] : t < 10 ? ['cold', 'Холодно'] : ['mild', 'Терпимо'];
-    return { t: (t > 0 ? '+' : '') + t, p, kind, wind: 1 + Math.round(dice(key + 'w') * 11), hum: 40 + Math.round(dice(key + 'u') * 55), mm: 730 + Math.round(dice(key + 'm') * 35) };
-}
-function showWeather() {
-    const city = $('city').value, today = new Date();
-    const f = forecast(city, today);
-    const days = [1, 2, 3, 4, 5].map((i) => {
-        const d = new Date(today.getTime() + i * 86400e3), x = forecast(city, d);
-        return `<tr class="${x.kind[0]}"><td>${d.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' })}</td><td>${x.t}°C</td><td>${x.p}°П</td><td>${x.kind[1]}</td></tr>`;
-    }).join('');
-    $('weather').innerHTML = `<div class="box center ${f.kind[0]}"><div class="big">${f.t}°C</div><div>${f.kind[1]}</div><div>Пордичность: ${f.p}°П</div></div>
-        <div class="box">Ветер: ${f.wind} м/с, северо-пордовый<br>Влажность: ${f.hum}%<br>Давление: ${f.mm} мм рт. ст.</div>
-        <table>${days}</table><p><small>Рассчитано по методу академика Коч Голды. Погрешность ±1 валенок.</small></p>`;
-}
-$('city').innerHTML = Object.keys(CITIES).map((c) => `<option>${c}</option>`).join('');
-$('city').addEventListener('change', showWeather);
+    <!-- ============ ЭКРАН 1: СПИСОК ПОЛЬЗОВАТЕЛЕЙ ============ -->
+    <div id="screen-list" class="screen active">
+        <div class="list-header">
+            <h1 class="glitch" data-text="Бобожир-связь">Бобожир-связь</h1>
+            <marquee>БОБОЖИР СМОТРИТ НА ТЕБЯ ★ не берите трубку после триана ★ вы посетитель №000666</marquee>
+            <div class="search-box">
+                <input type="text" id="search-input" placeholder="Поиск по имени...">
+            </div>
+        </div>
+        <div class="users-list" id="users-list"></div>
+        <div class="empty-state" id="empty-state" style="display:none;">
+            <div class="empty-icon">📭</div>
+            <p>Пока никого нет</p>
+            <p class="hint">Отправь другу бота, чтобы он появился здесь</p>
+        </div>
+    </div>
 
-// --- ВРЕМЯ ---
-const hh = (h) => String(Math.floor(h)).padStart(3, '0');
-const real = (h) => `${String(Math.floor(h / 10) % 24).padStart(2, '0')}:00`;
-$('schedule').innerHTML = Clock.PHASES.map((p) => `<tr data-from="${p.from}"><td>${p.icon} ${p.name}</td><td>${p.from}–${p.to} ч</td><td>${real(p.from)}–${real(p.to)} МСК</td></tr>`).join('');
-function tick() {
-    const t = Clock.now();
-    $('clock').textContent = `${hh(t.hour)}:${String(Math.floor((t.hour % 1) * 60)).padStart(2, '0')}`;
-    $('phase').textContent = `${t.phase.icon} ${t.phase.name}`;
-    $('left').textContent = `до смены ${Math.floor(t.left / 3600)} ч ${Math.floor(t.left / 60) % 60} мин ${t.left % 60} с`;
-    document.querySelectorAll('#schedule tr').forEach((r) => r.classList.toggle('now', Number(r.dataset.from) === t.phase.from));
-}
-tick(); setInterval(tick, 1000);
+    <!-- ============ ЭКРАН 2: ИСХОДЯЩИЙ ЗВОНОК ============ -->
+    <div id="screen-outgoing" class="screen">
+        <div class="caller-info">
+            <div class="avatar-container">
+                <img id="out-avatar" src="" style="display:none;">
+                <div id="out-avatar-ph" class="avatar-placeholder">👤</div>
+            </div>
+            <div class="caller-name" id="out-name">...</div>
+            <div class="caller-status">Вызов...</div>
+        </div>
+        <div class="outgoing-cancel">
+            <button class="btn-round btn-danger" id="cancel-call-btn">
+                <svg viewBox="0 0 24 24" fill="white"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.7l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.1-.7-.28-.79-.73-1.68-1.36-2.66-1.85-.33-.16-.56-.51-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+            </button>
+            <span class="btn-label">Отменить</span>
+        </div>
+    </div>
 
-// --- БАНК ---
-function render(s) {
-    $('syk').textContent = s.syk;
-    $('pocket').textContent = s.pocket;
-    $('notify-btn').textContent = s.notify ? '🔔 Уведомления включены (выключить)' : 'Уведомлять о смене времени';
-}
-function ask(event, data) {
-    if (!socket?.connected) return showToast('Нет связи с сервером');
-    socket.emit(event, data || null, (s) => { render(s); if (s.msg) showToast(s.msg); });
-}
-$('notify-btn').onclick = () => ask('time:notify');
-$('send-btn').onclick = () => ask('bank:send', { to: $('send-to').value, amount: Number($('send-n').value) });
-$('play-btn').onclick = () => showScreen('screen-game');
-setInterval(() => { if ($('screen-bank').classList.contains('active') && socket?.connected) ask('bank:get'); }, 5000);
+    <!-- ============ ЭКРАН 3: ВХОДЯЩИЙ ЗВОНОК (DRAG) ============ -->
+    <div id="screen-incoming" class="screen">
+        <div class="caller-info">
+            <div class="avatar-container">
+                <img id="in-avatar" src="" style="display:none;">
+                <div id="in-avatar-ph" class="avatar-placeholder">👤</div>
+            </div>
+            <div class="caller-name">Вам сыкнет <span id="in-name">...</span></div>
+            <div class="caller-status">Входящий звонок...</div>
+        </div>
+        <div class="glass-shadow-wrapper">
+            <div class="glass-container">
+                <span class="zone-text text-reject" id="label-reject">Отклонить</span>
+                <span class="zone-text text-answer" id="label-answer">Ответить</span>
+                <span class="zone-text text-syklonit" id="label-syklonit">Сыклонить</span>
+                <div class="draggable-btn" id="drag-btn">
+                    <svg viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+                </div>
+            </div>
+        </div>
+    </div>
 
-document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
-    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
-    showScreen(b.dataset.screen);
-    if (b.dataset.screen === 'screen-weather') showWeather();
-    if (b.dataset.screen === 'screen-time' || b.dataset.screen === 'screen-bank') {
-        $('send-to').innerHTML = allUsers.map((u) => `<option value="${u.telegram_id}">${esc(u.first_name)}</option>`).join('');
-        ask('bank:get');
-    }
-}));
-// после звонка возвращаемся на вкладку «Звонки»
-new MutationObserver(() => {
-    if ($('screen-list').classList.contains('active')) document.querySelectorAll('#tabs button').forEach((b, i) => b.classList.toggle('on', i === 0));
-}).observe($('screen-list'), { attributes: true });
+    <!-- ============ ЭКРАН 4: АКТИВНЫЙ ЗВОНОК ============ -->
+    <div id="screen-active" class="screen">
+        <div class="caller-info">
+            <div class="avatar-container">
+                <img id="active-avatar" src="" style="display:none;">
+                <div id="active-avatar-ph" class="avatar-placeholder">👤</div>
+            </div>
+            <div class="caller-name" id="active-name">...</div>
+            <div class="caller-status" id="active-status">В звонке</div>
+        </div>
+        <div id="linking" role="status">
+            <div class="spin">👁️</div>
+            <div>Настраиваю связь с Бобожиром<span class="dots"></span></div>
+            <div class="bar"><i></i></div>
+        </div>
+        <div class="active-controls">
+            <!-- Обычный режим: 2 кнопки -->
+            <div class="dual-buttons" id="dual-buttons">
+                <div class="action-btn-wrapper">
+                    <button class="btn-round btn-danger" id="end-call-btn">
+                        <svg viewBox="0 0 24 24" fill="white"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.7l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.1-.7-.28-.79-.73-1.68-1.36-2.66-1.85-.33-.16-.56-.51-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+                    </button>
+                    <span class="btn-label">Сбросить</span>
+                </div>
+                <div class="action-btn-wrapper">
+                    <button class="btn-round btn-warning" id="syklonit-active-btn">
+                        <svg viewBox="0 0 24 24" fill="white"><path d="M12 2L1 21h22L12 2zm0 3.99L19.53 19H4.47L12 5.99zM13 16h-2v2h2v-2zm0-6h-2v4h2v-4z"/></svg>
+                    </button>
+                    <span class="btn-label">Сыклонить</span>
+                </div>
+            </div>
+            <!-- Режим сыклонита: 1 кнопка -->
+            <div class="single-button" id="single-button" style="display:none;">
+                <div class="action-btn-wrapper">
+                    <button class="btn-round btn-danger" id="liquidate-btn">
+                        <svg viewBox="0 0 24 24" fill="white"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.7l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.1-.7-.28-.79-.73-1.68-1.36-2.66-1.85-.33-.16-.56-.51-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+                    </button>
+                    <span class="btn-label">Ликвидировать звонок</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="screen-weather" class="screen">
+        <h1 class="glitch" data-text="Росгидропордмет">Росгидропордмет</h1>
+        <select id="city"></select>
+        <div class="scroll" id="weather"></div>
+    </div>
+    <div id="screen-time" class="screen">
+        <h1 class="glitch" data-text="Сыквремя">Сыквремя</h1>
+        <div class="scroll">
+            <div class="box center"><div id="clock"></div><div id="phase"></div><div id="left"></div></div>
+            <table id="schedule"></table>
+            <button class="old-btn" id="notify-btn">Уведомлять о смене времени</button>
+        </div>
+    </div>
+    <div id="screen-bank" class="screen">
+        <h1 class="glitch" data-text="Сыкбанк">Сыкбанк</h1>
+        <div class="scroll">
+            <div class="box center"><div id="syk">0</div>сыктелей<br><small>Звонок стоит 1 сыктель в минуту (платит тот, кто звонит). Дедушка Кочоз звонит бесплатно.</small></div>
+            <button class="old-btn" id="skin-btn">Скин в игре</button>
+            <button class="old-btn" id="play-btn">☠ Идти на Бобожир-погост (3D)</button>
+            <small>Модели: Robot Expressive (CC0), лиса PixelMannen (CC0) и @tomkranis (CC-BY 4.0)</small>
+            <div class="box">Наличка в карманах: <b id="pocket">0</b><br><small>Деньги, найденные в игре, попадут на баланс только через банкомат Сбербанка в игре.</small></div>
+            <div class="box">Перевод: <select id="send-to"></select> <input id="send-n" type="number" min="1" placeholder="сколько"> <button class="old-btn" id="send-btn">Отслюнявить</button></div>
+        </div>
+    </div>
+    <div id="screen-game" class="screen">
+        <canvas id="gl"></canvas>
+        <div id="hud"></div>
+        <button id="g-exit">✖</button>
+        <div id="g-hint"></div>
+        <div id="g-dig"><i></i></div>
+        <button class="old-btn" id="g-act"></button>
+        <div id="joy"><i></i></div>
+    </div>
+    <nav id="tabs">
+        <button data-screen="screen-list" class="on">☎ Связь</button>
+        <button data-screen="screen-weather">☁ Погода</button>
+        <button data-screen="screen-time">⌛ Время</button>
+        <button data-screen="screen-bank">☠ Банк</button>
+        <button data-screen="screen-game">🌑 Игра</button>
+    </nav>
+    <div id="toast" class="toast"></div>
+    <script src="clock.js?v=2"></script>
+    <script src="music.js?v=1"></script>
+    <script src="app.js?v=24"></script>
+    <script src="three.min.js?v=2"></script>
+    <script src="GLTFLoader.js?v=1"></script>
+    <script src="SkeletonUtils.js?v=1"></script>
+    <script src="sections.js?v=7"></script>
+    <script src="game.js?v=5"></script>
+</body>
+</html>
