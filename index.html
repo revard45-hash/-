@@ -6,7 +6,7 @@
     <title>Бобожир-связь</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=5">
+    <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 
@@ -126,25 +126,37 @@
     <div id="screen-bank" class="screen">
         <h1 class="glitch" data-text="Сыкбанк">Сыкбанк</h1>
         <div class="scroll">
-            <div class="box center"><div id="syk">0</div>сыктелей<br><small id="triann"></small></div>
-            <div class="box">Ферма имени Бобожира<select id="seed"></select><div id="machines"></div><div id="beds"></div></div>
-            <div class="box center">Болото<div id="pond"><span class="float">🎈</span><span class="mark">❗</span></div><button class="old-btn" id="cast-btn">Закинуть в болото</button><small>Жми «тянуть», когда клюнет. Есть 2 секунды.</small></div>
-            <div class="box center">Ритуал триана<div id="runes"><button disabled>👁️</button><button disabled>🦷</button><button disabled>🕯️</button><button disabled>🐸</button></div><div id="rite-info"></div><button class="old-btn" id="rite-btn">Начать ритуал</button><small>Только в триан, одна попытка. Награда 40.</small></div>
-            <div class="box">Лавка приборов<div id="shop"></div></div>
+            <div class="box center"><div id="syk">0</div>сыктелей<br><small>Звонок стоит 1 сыктель в минуту (платит тот, кто звонит). Дедушка Кочоз звонит бесплатно.</small></div>
+            <button class="old-btn" id="play-btn">☠ Идти на Бобожир-погост (3D)</button>
+            <small>Модели: Robot Expressive (CC0), лиса PixelMannen (CC0) и @tomkranis (CC-BY 4.0)</small>
+            <div class="box">Наличка в карманах: <b id="pocket">0</b><br><small>Деньги, найденные в игре, попадут на баланс только через банкомат Сбербанка в игре.</small></div>
             <div class="box">Перевод: <select id="send-to"></select> <input id="send-n" type="number" min="1" placeholder="сколько"> <button class="old-btn" id="send-btn">Отслюнявить</button></div>
         </div>
+    </div>
+    <div id="screen-game" class="screen">
+        <canvas id="gl"></canvas>
+        <div id="hud"></div>
+        <button id="g-exit">✖</button>
+        <div id="g-hint"></div>
+        <div id="g-dig"><i></i></div>
+        <button class="old-btn" id="g-act"></button>
+        <div id="joy"><i></i></div>
     </div>
     <nav id="tabs">
         <button data-screen="screen-list" class="on">☎ Связь</button>
         <button data-screen="screen-weather">☁ Погода</button>
         <button data-screen="screen-time">⌛ Время</button>
         <button data-screen="screen-bank">☠ Банк</button>
+        <button data-screen="screen-game">🌑 Игра</button>
     </nav>
     <div id="toast" class="toast"></div>
     <script src="clock.js?v=2"></script>
     <script src="music.js?v=1"></script>
-    <script src="app.js?v=23"></script>
-    <script src="sections.js?v=5"></script>
-    <script src="visuals.js?v=1"></script>
+    <script src="app.js?v=24"></script>
+    <script src="three.min.js?v=2"></script>
+    <script src="GLTFLoader.js?v=1"></script>
+    <script src="SkeletonUtils.js?v=1"></script>
+    <script src="sections.js?v=6"></script>
+    <script src="game.js?v=3"></script>
 </body>
 </html>
