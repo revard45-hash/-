@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://dod-lobby-inserted-medline.trycloudflare.com';
+const SERVER_URL = 'wss://five-obj-sacred-annie.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
@@ -156,7 +156,7 @@ function connectSocket() {
         if (!currentCall || data.callId !== currentCall.callId) return;
         stopRingtone();
         if (data.action === 'answer' || data.action === 'syklonit') goToActiveCall(data.action === 'syklonit');
-        else { showToast(data.action === 'busy' ? 'Занято' : 'Отклонен'); goToList(); }
+        else { showToast(data.action === 'busy' ? 'Занято' : data.action === 'poor' ? 'Нет сыктелей! Заработай в игре' : 'Отклонен'); goToList(); }
     });
 
     socket.on('call:syklonit-activated', () => setSyklonitMode(true));
@@ -172,6 +172,7 @@ function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
     document.getElementById(id).classList.add('active');
     document.body.classList.toggle('in-call', ['screen-outgoing', 'screen-incoming', 'screen-active'].includes(id));
+    document.body.classList.toggle('in-game', id === 'screen-game');
 }
 function goToList() { showScreen('screen-list'); cleanupCall(); }
 
