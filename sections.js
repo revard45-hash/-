@@ -46,31 +46,20 @@ function tick() {
 }
 tick(); setInterval(tick, 1000);
 
-// --- БАНК И ФЕРМА ---
-const clockText = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} ч ` : '') + `${Math.floor(s / 60) % 60} мин ${s % 60} с`;
+// --- БАНК ---
 function render(s) {
     $('syk').textContent = s.syk;
+    $('pocket').textContent = s.pocket;
     $('notify-btn').textContent = s.notify ? '🔔 Уведомления включены (выключить)' : 'Уведомлять о смене времени';
-    $('triann').textContent = s.triann ? '👁️ Сейчас триан: ручной сбор даёт вдвое!' : 'В триан ручной сбор даёт вдвое.';
-    const chosen = $('seed').value;
-    $('seed').innerHTML = s.plants.map((p) => `<option value="${p.key}">${p.name}: семена ${p.cost}, растёт ${clockText(p.sec)}, даёт ${p.sell}</option>`).join('');
-    if (chosen) $('seed').value = chosen;
-    drawBeds(s);
-    drawGames(s);
-    $('shop').innerHTML = s.shop.map((x) => `<button class="old-btn" data-do="farm:buy" data-item="${x.key}" ${x.price === null || s.syk < x.price ? 'disabled' : ''}>${x.name}: ${x.price === null ? 'куплено' : x.price}</button>`).join('');
 }
-function ask(event, data, then) {
+function ask(event, data) {
     if (!socket?.connected) return showToast('Нет связи с сервером');
-    socket.emit(event, data || null, (s) => { render(s); then?.(s); if (s.msg) showToast(s.msg); });
+    socket.emit(event, data || null, (s) => { render(s); if (s.msg) showToast(s.msg); });
 }
-$('screen-bank').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-do]');
-    if (b) ask(b.dataset.do, { bed: Number(b.dataset.bed), plant: $('seed').value, item: b.dataset.item });
-});
-// пока открыта ферма, таймеры обновляются сами
-setInterval(() => { if ($('screen-bank').classList.contains('active') && socket?.connected) ask('bank:get'); }, 3000);
 $('notify-btn').onclick = () => ask('time:notify');
 $('send-btn').onclick = () => ask('bank:send', { to: $('send-to').value, amount: Number($('send-n').value) });
+$('play-btn').onclick = () => showScreen('screen-game');
+setInterval(() => { if ($('screen-bank').classList.contains('active') && socket?.connected) ask('bank:get'); }, 5000);
 
 document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
