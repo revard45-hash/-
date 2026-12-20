@@ -6,7 +6,7 @@ const Game = (() => {
     const joy = document.getElementById('joy'), knob = joy.firstElementChild;
     let T, renderer, scene, camera, torch, world, mine, running = false, raf = 0;
     let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
-    let robot = null, fox = null, foxes = [], fdt = 0.016;
+    let fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
     let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
     const keys = {}, stick = { x: 0, z: 0 };
 
@@ -40,6 +40,10 @@ const Game = (() => {
 
     // ---------- модели ----------
     function loadModels() {
+        const photo = new Promise((ok) => { const i = new Image(); i.onload = () => { fighterImg = i; ok(); }; i.onerror = ok; i.src = 'fighter.jpg'; });
+        return Promise.all([photo, loadGltf()]);
+    }
+    function loadGltf() {
         return new Promise((resolve) => {
             if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
             const loader = new THREE.GLTFLoader(); let left = 2;
@@ -93,7 +97,54 @@ const Game = (() => {
         g.strokeText(text, 128, 40); g.fillText(text, 128, 40);
         sp.material.map.needsUpdate = true;
     }
-    function human(hue, name) {
+    // Боец: низкополигональный персонаж в стиле старой GTA, текстуры вырезаны из фотографии
+    function crop(r, w, h, tan) {
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+        g.drawImage(fighterImg, r[0], r[1], r[2] - r[0], r[3] - r[1], 0, 0, w, h);
+        if (tan) {   // белый фон снимка заменяем цветом подошвы
+            const d = g.getImageData(0, 0, w, h), p = d.data, t = new THREE.Color(tan);
+            for (let i = 0; i < p.length; i += 4) if (p[i] > 205 && p[i + 1] > 205 && p[i + 2] > 205 && Math.max(p[i], p[i + 1], p[i + 2]) - Math.min(p[i], p[i + 1], p[i + 2]) < 25) { p[i] = t.r * 255; p[i + 1] = t.g * 255; p[i + 2] = t.b * 255; }
+            g.putImageData(d, 0, 0);
+        }
+        const tx = new THREE.CanvasTexture(c); tx.magFilter = THREE.NearestFilter;   // пиксели, как в старых играх
+        return new THREE.MeshLambertMaterial({ map: tx, emissive: 0xffffff, emissiveMap: tx, emissiveIntensity: 0.5 });   // чуть светится, чтобы фото было видно в темноте
+    }
+    // рука: белый рукав и цвет кожи, взятый прямо с фото
+    function armMat() {
+        const p = document.createElement('canvas'); p.width = p.height = 1;
+        const pg = p.getContext('2d'); pg.drawImage(fighterImg, 282, 560, 20, 40, 0, 0, 1, 1);
+        let [r, gg, b] = pg.getImageData(0, 0, 1, 1).data;
+        if (r > 235 && gg > 225) [r, gg, b] = [222, 176, 150];   // попали в фон снимка: берём обычный тон кожи
+        const c = document.createElement('canvas'); c.width = 8; c.height = 32;
+        const g = c.getContext('2d'); g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(0, 0, 8, 32);
+        g.fillStyle = '#e8e8e8'; g.fillRect(0, 0, 8, 9);
+        const tx = new THREE.CanvasTexture(c); tx.magFilter = THREE.NearestFilter;
+        return new THREE.MeshLambertMaterial({ map: tx, emissive: 0xffffff, emissiveMap: tx, emissiveIntensity: 0.5 });
+    }
+    const flat = (color) => new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.3 });
+    function fighterHuman(name) {
+        const g = new THREE.Group(), part = (w, h, d, m, x, y, z) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); return p; };
+        const black = flat(0x15151a), tee = flat(0xe8e8e8), jeans = crop([470, 620, 545, 880], 32, 64), skin = flat(0xd9a98a);
+        const body = part(0.84, 1.0, 0.44, [black, black, tee, black, crop([340, 275, 550, 590], 84, 126), crop([375, 455, 520, 585], 40, 40)], 0, 1.5, 0);
+        const head = part(0.62, 0.66, 0.6, [flat(0x1b1510), flat(0x1b1510), flat(0x18181a), skin, crop([385, 190, 492, 296], 64, 64), flat(0x1b1510)], 0, 2.3, 0.05);
+        const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), flat(0x1c1d20));
+        helmet.scale.set(1.0, 0.7, 1.0); helmet.position.set(0, 2.6, 0.0);
+        const rail = part(0.26, 0.16, 0.05, crop([405, 120, 470, 175], 32, 24), 0, 2.78, 0.38);
+        const limb = (w, h, mats, x, y) => { const pv = new THREE.Group(); pv.position.set(x, y, 0); pv.add(part(w, h, w, mats, 0, -h / 2, 0)); return pv; };
+        const armL = limb(0.28, 1.0, armMat(), -0.58, 1.95), armR = limb(0.28, 1.0, armMat(), 0.58, 1.95);
+        const patch = crop([330, 595, 385, 985], 32, 128);
+        const legL = limb(0.36, 1.0, [jeans, jeans, jeans, jeans, patch, jeans], -0.21, 1.0), legR = limb(0.36, 1.0, jeans, 0.21, 1.0);
+        const shoe = (r, x) => { const s = part(0.4, 0.24, 0.6, [flat(0xc4b794), flat(0xc4b794), crop(r, 32, 32, '#c4b794'), flat(0x6a6350), crop(r, 32, 32, '#c4b794'), flat(0xc4b794)], x, -0.9, 0.1); return s; };
+        legL.add(shoe([285, 1000, 378, 1092], 0)); legR.add(shoe([520, 1005, 610, 1100], 0));
+        g.add(body, head, helmet, rail, armL, armR, legL, legR);
+        const lb = label(name); lb.position.y = 3.4; g.add(lb);
+        g.userData = { armL, armR, legL, legR, lb, name };
+        return g;
+    }
+
+    function human(hue, name, look) {
+        if (look === 1 && fighterImg) return fighterHuman(name);
         if (robot) return robotHuman(hue, name);
         const g = new THREE.Group(), cloth = mat(T.cloth(hue)), skin = mat(T.skin);
         const part = (w, h, d, m, x, y, z) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); return p; };
@@ -181,7 +232,7 @@ const Game = (() => {
         ring.rotation.x = -Math.PI / 2; ring.position.set(ax, 0.05, az); scene.add(ring);
         if (fox) for (let i = 0; i < 4; i++) { const f = makeFox(i); scene.add(f.m); foxes.push(f); }
         monster = makeMonster(); monster.position.set(22, 0, 22); scene.add(monster);
-        mine = human(0, 'Я'); scene.add(mine);
+        mine = human(0, 'Я', init.skin); scene.add(mine);
         obj = { x: world.spawn[0], z: world.spawn[1], ry: 0 };
         addEventListener('resize', resize); resize();
     }
@@ -195,11 +246,11 @@ const Game = (() => {
     function onState(s) {
         state = s;
         const seen = new Set();
-        for (const [id, x, z, ry, name, hue, dig, pocket] of s.p) {
+        for (const [id, x, z, ry, name, hue, dig, pocket, skin] of s.p) {
             seen.add(id);
             if (id === tgUser?.id) continue;
             let o = others.get(id);
-            if (!o) { o = { m: human(hue, name), x, z }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
+            if (!o) { o = { m: human(hue, name, skin), x, z }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
             Object.assign(o, { tx: x, tz: z, try: ry, dig, pocket, name });
         }
         for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.m); others.delete(id); }
