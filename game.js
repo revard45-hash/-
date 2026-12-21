@@ -8,7 +8,9 @@ const Game = (() => {
     let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
     let fighterGltf = null, fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
     let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
-    let cameraYaw = 0, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
+    let cameraYaw = 0, cameraPitch = 0.75, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
+    const activePointers = new Map();
+    let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null, joyCenter = null;
     let pixelShaderAllowed = false, pixelShaderOn = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     const keys = {}, stick = { x: 0, z: 0 };
 
@@ -400,9 +402,11 @@ const Game = (() => {
         let iz = stick.z + (keys.s || keys.ArrowDown ? 1 : 0) - (keys.w || keys.ArrowUp ? 1 : 0);
         const len = Math.hypot(ix, iz), moving = len > 0.15;
         if (moving) {
+            const moveX = ix * Math.cos(cameraYaw) + iz * Math.sin(cameraYaw);
+            const moveZ = -ix * Math.sin(cameraYaw) + iz * Math.cos(cameraYaw);
             const k = Math.min(1, len) / len * 5.2 * dt;
-            obj.x = Math.max(-world.size, Math.min(world.size, obj.x + ix * k)); obj.z = Math.max(-world.size, Math.min(world.size, obj.z + iz * k));
-            obj.ry = Math.atan2(ix, iz);
+            obj.x = Math.max(-world.size, Math.min(world.size, obj.x + moveX * k)); obj.z = Math.max(-world.size, Math.min(world.size, obj.z + moveZ * k));
+            obj.ry = Math.atan2(moveX, moveZ);
         }
         mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
         setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
@@ -446,26 +450,25 @@ const Game = (() => {
         // камера и фонарь
         const shake = md < 9 ? (9 - md) * 0.02 : 0;
         const orbitX = Math.sin(cameraYaw) * cameraDistance, orbitZ = Math.cos(cameraYaw) * cameraDistance;
-        const cameraHeight = cameraDistance * 0.85 + 1.9;
+        const cameraHeight = 1 + Math.tan(cameraPitch) * cameraDistance;
         camera.position.x += (obj.x + orbitX - camera.position.x) * 0.12 + (Math.random() - .5) * shake;
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
-        camera.lookAt(obj.x - Math.sin(cameraYaw), 1, obj.z - Math.cos(cameraYaw));
+        camera.lookAt(obj.x, 1, obj.z);
         torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = 1.0 + Math.random() * 0.25;
         renderGame(now);
     }
 
     // ---------- управление ----------
     addEventListener('keydown', (e) => {
+        if (!screen.classList.contains('active') || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
         keys[e.key.toLowerCase()] = true; keys[e.key] = true;
-        if (screen.classList.contains('active') && !e.repeat && (e.key.toLowerCase() === 'f' || e.code === 'Space')) { e.preventDefault(); shootMonster(); }
+        if ('wasd'.includes(e.key.toLowerCase()) || e.key.startsWith('Arrow')) e.preventDefault();
+        if (!e.repeat && (e.key.toLowerCase() === 'f' || e.code === 'Space')) { e.preventDefault(); shootMonster(); }
+        if (!e.repeat && e.key.toLowerCase() === 'e' && actBtn.style.display !== 'none') { e.preventDefault(); actBtn.click(); }
     });
     addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; keys[e.key] = false; });
     document.getElementById('g-shoot').addEventListener('click', shootMonster);
-    document.getElementById('g-camera-left').addEventListener('click', () => { cameraYaw -= Math.PI / 12; });
-    document.getElementById('g-camera-right').addEventListener('click', () => { cameraYaw += Math.PI / 12; });
-    document.getElementById('g-zoom-in').addEventListener('click', () => { cameraDistance = Math.max(5, cameraDistance - 1.5); });
-    document.getElementById('g-zoom-out').addEventListener('click', () => { cameraDistance = Math.min(18, cameraDistance + 1.5); });
     document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
         if (!pixelShaderAllowed) return;
         pixelShaderOn = !pixelShaderOn;
@@ -473,31 +476,81 @@ const Game = (() => {
         e.currentTarget.setAttribute('aria-pressed', String(pixelShaderOn));
     });
     const canvas = document.getElementById('gl');
+    const coarsePointer = matchMedia('(pointer: coarse)').matches;
+    const clampCameraDistance = (distance) => Math.max(5, Math.min(18, distance));
+    const setStick = (e) => {
+        if (!joyCenter) return;
+        const radius = 55;
+        let dx = e.clientX - joyCenter.x, dy = e.clientY - joyCenter.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance > radius) { dx *= radius / distance; dy *= radius / distance; }
+        stick.x = dx / radius; stick.z = dy / radius;
+        knob.style.transform = `translate(${dx}px,${dy}px)`;
+    };
+    const stopStick = () => {
+        jid = null; joyCenter = null; stick.x = stick.z = 0;
+        knob.style.transform = '';
+        joy.classList.remove('visible');
+    };
+    const pointerDistance = () => {
+        const points = [...activePointers.values()].slice(0, 2);
+        return points.length < 2 ? 0 : Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+    };
     canvas.addEventListener('pointerdown', (e) => {
-        cameraDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        e.preventDefault();
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         canvas.setPointerCapture(e.pointerId);
+        if (activePointers.size >= 2) {
+            cameraDrag = null;
+            stopStick();
+            pinchStartDistance = pointerDistance();
+            pinchStartCameraDistance = cameraDistance;
+            return;
+        }
+        const bounds = screen.getBoundingClientRect();
+        if (coarsePointer && e.pointerType === 'touch' && e.clientY >= bounds.top + bounds.height * 0.38) {
+            jid = e.pointerId;
+            joyCenter = { x: e.clientX, y: e.clientY };
+            joy.style.left = `${e.clientX - bounds.left}px`;
+            joy.style.top = `${e.clientY - bounds.top}px`;
+            joy.classList.add('visible');
+            setStick(e);
+        } else {
+            cameraDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+        }
     });
     canvas.addEventListener('pointermove', (e) => {
+        const point = activePointers.get(e.pointerId);
+        if (!point) return;
+        point.x = e.clientX; point.y = e.clientY;
+        if (activePointers.size >= 2) {
+            const distance = pointerDistance();
+            if (pinchStartDistance > 0 && distance > 0) cameraDistance = clampCameraDistance(pinchStartCameraDistance * pinchStartDistance / distance);
+            return;
+        }
+        if (jid === e.pointerId) { setStick(e); return; }
         if (!cameraDrag || cameraDrag.id !== e.pointerId) return;
         const dx = e.clientX - cameraDrag.x, dy = e.clientY - cameraDrag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) cameraDrag.moved = true;
-        if (cameraDrag.moved) cameraYaw -= dx * 0.008;
+        if (cameraDrag.moved) {
+            cameraYaw -= dx * 0.008;
+            cameraPitch = Math.max(0.18, Math.min(1.35, cameraPitch + dy * 0.008));
+        }
         cameraDrag.x = e.clientX; cameraDrag.y = e.clientY;
     });
-    const endCameraDrag = (e) => { if (cameraDrag?.id === e.pointerId) cameraDrag = null; };
-    canvas.addEventListener('pointerup', endCameraDrag); canvas.addEventListener('pointercancel', endCameraDrag);
+    const endPointerGesture = (e) => {
+        activePointers.delete(e.pointerId);
+        if (cameraDrag?.id === e.pointerId) cameraDrag = null;
+        if (jid === e.pointerId) stopStick();
+        if (activePointers.size < 2) pinchStartDistance = 0;
+    };
+    canvas.addEventListener('pointerup', endPointerGesture); canvas.addEventListener('pointercancel', endPointerGesture);
     canvas.addEventListener('wheel', (e) => {
         e.preventDefault();
-        cameraDistance = Math.max(5, Math.min(18, cameraDistance + Math.sign(e.deltaY) * 0.9));
+        cameraDistance = clampCameraDistance(cameraDistance + Math.sign(e.deltaY) * 0.9);
     }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    let jid = null;
-    const setStick = (e) => { const r = joy.getBoundingClientRect(); let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2); const d = Math.hypot(dx, dy), m = r.width / 2 - 20; if (d > m) { dx *= m / d; dy *= m / d; } stick.x = dx / m; stick.z = dy / m; knob.style.transform = `translate(${dx}px,${dy}px)`; };
-    joy.addEventListener('pointerdown', (e) => { jid = e.pointerId; joy.setPointerCapture(jid); setStick(e); });
-    joy.addEventListener('pointermove', (e) => { if (e.pointerId === jid) setStick(e); });
-    const stop = () => { jid = null; stick.x = stick.z = 0; knob.style.transform = ''; };
-    joy.addEventListener('pointerup', stop); joy.addEventListener('pointercancel', stop);
-    ['touchstart', 'touchmove'].forEach((t) => screen.addEventListener(t, (e) => e.preventDefault(), { passive: false }));
     document.getElementById('g-exit').onclick = () => document.querySelector('#tabs button').click();
 
     function start() {
@@ -518,7 +571,9 @@ const Game = (() => {
         if (!running) return;
         running = false; cancelAnimationFrame(raf);
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
-        socket.emit('world:leave'); stop();
+        socket.emit('world:leave'); stopStick();
+        activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
+        Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
     }
     new MutationObserver(() => (screen.classList.contains('active') ? start() : leave())).observe(screen, { attributes: true, attributeFilter: ['class'] });
