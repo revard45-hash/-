@@ -6,7 +6,7 @@ const Game = (() => {
     const joy = document.getElementById('joy'), knob = joy.firstElementChild;
     let T, renderer, scene, camera, torch, world, mine, running = false, raf = 0;
     let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
-    let fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
+    let fighterGltf = null, fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
     let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
     const keys = {}, stick = { x: 0, z: 0 };
 
@@ -46,9 +46,10 @@ const Game = (() => {
     function loadGltf() {
         return new Promise((resolve) => {
             if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
-            const loader = new THREE.GLTFLoader(); let left = 2;
+            const loader = new THREE.GLTFLoader(); let left = 3;
             const done = () => { if (!--left) resolve(); };
             loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
+            loader.load('fighter.glb', (g) => { fighterGltf = g; done(); }, undefined, done);
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
@@ -143,7 +144,23 @@ const Game = (() => {
         return g;
     }
 
+    // Боец из собранной модели fighter.glb: человек с текстурами с фото, каска, жилет, маска
+    function fighterModel(name) {
+        const g = new THREE.Group(), inner = new THREE.Group(), m = fighterGltf.scene.clone(true);
+        m.position.y = 0.94;   // ноги ставим на землю
+        m.traverse((o) => {
+            if (!o.isMesh) return;
+            o.material = o.material.clone();
+            if (o.material.map) { o.material.emissive = new THREE.Color(0xffffff); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.3; }   // чтобы не тонул в темноте
+        });
+        inner.add(m); inner.scale.setScalar(2.6 / 1.89); g.add(inner);
+        const lb = label(name); lb.position.y = 3.5; g.add(lb);
+        g.userData = { glb: inner, lb, name };
+        return g;
+    }
+
     function human(hue, name, look) {
+        if (look === 1 && fighterGltf) return fighterModel(name);
         if (look === 1 && fighterImg) return fighterHuman(name);
         if (robot) return robotHuman(hue, name);
         const g = new THREE.Group(), cloth = mat(T.cloth(hue)), skin = mat(T.skin);
@@ -160,6 +177,13 @@ const Game = (() => {
     }
     function animateHuman(g, moving, t) {
         const u = g.userData;
+        if (u.glb) {   // модель без скелета: шаг изображаем покачиванием
+            const k = moving ? 1 : 0;
+            u.glb.position.y = k ? Math.abs(Math.sin(t * 10)) * 0.12 : Math.sin(t * 2) * 0.02;
+            u.glb.rotation.z = k * Math.sin(t * 10) * 0.07;
+            u.glb.rotation.x = k * 0.12;
+            return;
+        }
         if (u.mixer) {
             const want = moving ? 'walk' : 'idle';
             if (u.cur !== want) { u.actions[want].reset().fadeIn(0.2).play(); u.actions[u.cur].fadeOut(0.2); u.cur = want; }
