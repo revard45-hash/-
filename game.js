@@ -4,6 +4,17 @@ const Game = (() => {
     const hud = document.getElementById('hud'), hint = document.getElementById('g-hint');
     const actBtn = document.getElementById('g-act'), digBar = document.getElementById('g-dig');
     const joy = document.getElementById('joy'), knob = joy.firstElementChild;
+    const gameLoading = document.createElement('div');
+    gameLoading.id = 'g-loading';
+    gameLoading.setAttribute('role', 'status');
+    gameLoading.setAttribute('aria-live', 'polite');
+    gameLoading.innerHTML = '<div class="g-loading-card"><i></i><b>ЗАГРУЗКА ИГРЫ</b><span id="g-loading-text">Подключаемся к миру…</span></div>';
+    gameLoading.hidden = true;
+    const gameLoadingStyle = document.createElement('style');
+    gameLoadingStyle.textContent = '#g-loading{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:rgba(5,0,0,.96);color:#e8e0c0;font:16px "Courier New",monospace}#g-loading[hidden]{display:none!important}.g-loading-card{display:flex;flex-direction:column;align-items:center;gap:18px;padding:24px;text-align:center}.g-loading-card i{width:48px;height:48px;border:5px solid #401010;border-top-color:#f22;border-right-color:#f22;border-radius:50%;animation:g-load-spin .8s linear infinite}.g-loading-card b{color:#f33}.g-loading-card span{color:#d8d0b0;font-size:13px}@keyframes g-load-spin{to{transform:rotate(360deg)}}';
+    document.head.append(gameLoadingStyle);
+    screen.append(gameLoading);
+    const gameLoadingText = gameLoading.querySelector('#g-loading-text');
     let T, renderer, scene, camera, torch, world, mine, running = false, raf = 0;
     let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
     let fighterGltf = null, fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
@@ -164,6 +175,8 @@ const Game = (() => {
     function fighterModel(name) {
         const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
         fitHeight(m, 2.6);
+        const rootMotionLocks = ['root', 'pelvis'].map((name) => m.getObjectByName(name)).filter(Boolean)
+            .map((bone) => ({ bone, x: bone.position.x, z: bone.position.z }));
         m.traverse((o) => {
             if (!o.isMesh) return;
             o.material = o.material.clone();
@@ -178,7 +191,7 @@ const Game = (() => {
         }
         inner.add(m); g.add(inner);
         const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, mixer, walkAction, lb, name };
+        g.userData = { glb: inner, mixer, walkAction, rootMotionLocks, lb, name };
         return g;
     }
 
@@ -204,6 +217,7 @@ const Game = (() => {
             u.walkAction.setEffectiveWeight(1);
             u.walkAction.paused = !moving;
             u.mixer.update(fdt);
+            u.rootMotionLocks?.forEach(({ bone, x, z }) => { bone.position.x = x; bone.position.z = z; });
             return;
         }
         if (u.mixer) {
@@ -594,22 +608,31 @@ const Game = (() => {
     function start() {
         if (running || !socket?.connected || !socket.authenticated) return;
         running = true;
+        gameLoading.hidden = false;
+        gameLoadingText.textContent = 'Подключаемся к миру…';
+        requestTelegramFullscreen();
         positionJoystick();
         if (cleanView) document.body.classList.add('game-clean-view');
         if (!T) makeTextures();
         socket.emit('world:join', null, (init) => {
+            gameLoadingText.textContent = 'Загружаем 3D-модели…';
             (world ? Promise.resolve() : loadModels()).then(() => {
                 if (!running) return socket.emit('world:leave');
                 if (!world) build(init); else resize();
                 Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
                 socket.emit('world:sync');
                 last = performance.now(); raf = requestAnimationFrame(frame);
+                gameLoading.hidden = true;
+            }).catch((error) => {
+                console.error('Ошибка загрузки игры:', error);
+                gameLoadingText.textContent = 'Не удалось загрузить игру. Обнови страницу и попробуй снова.';
             });
         });
     }
     function leave() {
         if (!running) return;
         running = false; cancelAnimationFrame(raf);
+        gameLoading.hidden = true;
         document.body.classList.remove('game-clean-view');
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
         socket.emit('world:leave'); stopStick();
@@ -617,6 +640,16 @@ const Game = (() => {
         Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
     }
+    function requestTelegramFullscreen() {
+        const tg = window.Telegram?.WebApp;
+        if (!tg) return;
+        try { tg.expand?.(); } catch (_) {}
+        if (typeof tg.requestFullscreen === 'function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('8.0'))) {
+            try { tg.requestFullscreen(); } catch (error) { console.warn('Telegram fullscreen request failed:', error); }
+        }
+        try { tg.onEvent?.('viewportChanged', resize); tg.onEvent?.('fullscreenChanged', resize); } catch (_) {}
+    }
+    document.getElementById('play-btn')?.addEventListener('click', requestTelegramFullscreen, { capture: true });
     new MutationObserver(() => (screen.classList.contains('active') ? start() : leave())).observe(screen, { attributes: true, attributeFilter: ['class'] });
     return { start, leave };
 })();
