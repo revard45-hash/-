@@ -1,622 +1,176 @@
-// 3D-мир «Бобожир-погост». Роботы и лисы: бесплатные модели (см. CREDITS.txt), текстуры рисуются кодом
-const Game = (() => {
-    const screen = document.getElementById('screen-game');
-    const hud = document.getElementById('hud'), hint = document.getElementById('g-hint');
-    const actBtn = document.getElementById('g-act'), digBar = document.getElementById('g-dig');
-    const joy = document.getElementById('joy'), knob = joy.firstElementChild;
-    let T, renderer, scene, camera, torch, world, mine, running = false, raf = 0;
-    let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
-    let fighterGltf = null, fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
-    let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
-    let cameraYaw = 0, cameraPitch = 0.75, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
-    const activePointers = new Map();
-    let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null;
-    let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
-    const keys = {}, stick = { x: 0, z: 0 };
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Бобожир-связь</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+    <link rel="stylesheet" href="style.css?v=8">
+</head>
+<body>
 
-    // ---------- текстуры (рисуются на лету) ----------
-    function tex(w, h, draw, rep) {
-        const c = document.createElement('canvas'); c.width = w; c.height = h;
-        const g = c.getContext('2d'); draw(g, w, h);
-        const t = new THREE.CanvasTexture(c);
-        t.magFilter = t.minFilter = THREE.NearestFilter;
-        if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); }
-        return t;
-    }
-    const noise = (g, w, h, n, colors) => { for (let i = 0; i < n; i++) { g.fillStyle = colors[i % colors.length]; g.fillRect(Math.random() * w, Math.random() * h, 2 + Math.random() * 3, 2 + Math.random() * 3); } };
-    const blood = (g, w, h, n) => { for (let i = 0; i < n; i++) { const x = Math.random() * w, y = Math.random() * h, r = 4 + Math.random() * 14; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(120,0,0,.85)'); gr.addColorStop(1, 'rgba(120,0,0,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2); } };
-    const cracks = (g, w, h, n) => { g.strokeStyle = '#111'; g.lineWidth = 1.5; for (let i = 0; i < n; i++) { let x = Math.random() * w, y = Math.random() * h; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 6; k++) g.lineTo(x += (Math.random() - .5) * 24, y += Math.random() * 16); g.stroke(); } };
-    function makeTextures() {
-        T = {
-            mud: tex(128, 128, (g, w, h) => { g.fillStyle = '#1a120c'; g.fillRect(0, 0, w, h); noise(g, w, h, 900, ['#0d0806', '#2a1c12', '#33261a', '#0a0a0a']); blood(g, w, h, 3); }, 28),
-            bark: tex(64, 128, (g, w, h) => { g.fillStyle = '#2b1e14'; g.fillRect(0, 0, w, h); for (let i = 0; i < 40; i++) { g.fillStyle = i % 2 ? '#150e08' : '#3a2a1c'; g.fillRect(Math.random() * w, 0, 2, h); } cracks(g, w, h, 4); }),
-            stone: tex(64, 96, (g, w, h) => { g.fillStyle = '#6b6a64'; g.fillRect(0, 0, w, h); noise(g, w, h, 300, ['#55554f', '#7d7c75', '#3f4a3a']); cracks(g, w, h, 3); g.fillStyle = '#222'; g.font = 'bold 14px serif'; g.textAlign = 'center'; g.fillText('R.I.P', w / 2, 36); g.fillText('БОБО', w / 2, 56); blood(g, w, h, 1); }),
-            face: tex(64, 64, (g, w, h) => { g.fillStyle = '#cfc6b0'; g.fillRect(0, 0, w, h); noise(g, w, h, 80, ['#b5ab94']); g.fillStyle = '#000'; g.beginPath(); g.ellipse(20, 26, 8, 10, 0, 0, 7); g.ellipse(44, 26, 8, 10, 0, 0, 7); g.fill(); g.fillStyle = '#d00'; g.fillRect(19, 28, 3, 3); g.fillRect(43, 28, 3, 3); g.strokeStyle = '#300'; g.lineWidth = 2; g.beginPath(); g.moveTo(14, 48); g.lineTo(50, 46); g.stroke(); for (let x = 16; x < 50; x += 6) { g.beginPath(); g.moveTo(x, 42); g.lineTo(x + 1, 52); g.stroke(); } }),
-            skin: tex(16, 16, (g, w, h) => { g.fillStyle = '#b9b09a'; g.fillRect(0, 0, w, h); noise(g, w, h, 20, ['#9a917c']); }),
-            cloth: (hue) => tex(32, 32, (g, w, h) => { g.fillStyle = `hsl(${hue},45%,28%)`; g.fillRect(0, 0, w, h); noise(g, w, h, 90, [`hsl(${hue},40%,18%)`, `hsl(${hue},40%,36%)`]); blood(g, w, h, 1); }),
-            dark: tex(32, 32, (g, w, h) => { g.fillStyle = '#050505'; g.fillRect(0, 0, w, h); noise(g, w, h, 60, ['#161616', '#0b0b0b']); }),
-            atm: tex(128, 128, (g, w, h) => { g.fillStyle = '#0a3d1c'; g.fillRect(0, 0, w, h); g.fillStyle = '#21a038'; g.fillRect(0, 0, w, 36); g.fillStyle = '#fff'; g.font = 'bold 17px sans-serif'; g.textAlign = 'center'; g.fillText('СБЕРБАНК', w / 2, 24); g.fillStyle = '#9f9'; g.font = '12px monospace'; g.fillText('ВНЕСИТЕ', w / 2, 62); g.fillText('СЫКТЕЛИ', w / 2, 80); g.fillStyle = '#000'; g.fillRect(34, 98, 60, 8); }),
-            rust: tex(64, 64, (g, w, h) => { g.fillStyle = '#5a3a2a'; g.fillRect(0, 0, w, h); noise(g, w, h, 400, ['#2a1a12', '#7a4a30', '#3a2a20', '#8a8a70']); cracks(g, w, h, 3); blood(g, w, h, 3); }),
-            ring: tex(8, 8, (g) => { g.fillStyle = '#21a038'; g.fillRect(0, 0, 8, 8); })
-        };
-    }
-    const mat = (map, extra) => new THREE.MeshLambertMaterial({ map, ...extra });
+    <div id="login-gate" class="login-gate visible" role="dialog" aria-modal="true" aria-labelledby="login-title">
+        <div class="login-card">
+            <h1 id="login-title">Вход через Telegram</h1>
+            <p>Чтобы открыть игру, подтвердите вход в боте.</p>
+            <button id="browser-login-btn" class="old-btn" type="button">Войти через Telegram</button>
+            <a id="browser-login-link" class="old-btn" href="#" target="_blank" rel="noopener" hidden>Открыть бота Telegram</a>
+            <p id="login-status" role="status" aria-live="polite">Подключаемся к серверу…</p>
+        </div>
+    </div>
 
-    // ---------- модели ----------
-    function loadModels() {
-        const photo = new Promise((ok) => { const i = new Image(); i.onload = () => { fighterImg = i; ok(); }; i.onerror = ok; i.src = 'fighter.jpg'; });
-        return Promise.all([photo, loadGltf()]);
-    }
-    function loadGltf() {
-        return new Promise((resolve) => {
-            if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
-            const loader = new THREE.GLTFLoader(); let left = 3;
-            const done = () => { if (!--left) resolve(); };
-            loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
-            const fighterFiles = ['fighter_walk.glb?v=3', 'fighter_walk_trimmed.glb?v=3'];
-            const loadFighter = (index = 0) => {
-                if (index >= fighterFiles.length) {
-                    console.error('Не удалось загрузить модель бойца. Положи fighter_walk.glb или fighter_walk_trimmed.glb рядом с index.html.');
-                    done();
-                    return;
-                }
-                loader.load(fighterFiles[index], (g) => { fighterGltf = g; done(); }, undefined, (error) => {
-                    console.warn(`Не загрузился ${fighterFiles[index]}, пробую запасное имя.`, error);
-                    loadFighter(index + 1);
-                });
-            };
-            loadFighter();
-            loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
-        });
-    }
-    // страшная окраска: ржавая текстура плюс цвет игрока
-    function dirty(model, color, mix) {
-        model.traverse((o) => {
-            if (!o.isMesh) return;
-            o.material = o.material.clone();
-            if (o.geometry.attributes.uv) o.material.map = T.rust;
-            o.material.color.lerp(color, mix);
-        });
-    }
-    function fitHeight(model, h) {
-        const box = new THREE.Box3().setFromObject(model), s = h / (box.max.y - box.min.y || 1);
-        model.scale.setScalar(s);
-    }
-    function robotHuman(hue, name) {
-        const g = new THREE.Group(), m = THREE.SkeletonUtils.clone(robot.scene);
-        fitHeight(m, 2.6); dirty(m, new THREE.Color().setHSL(hue / 360, 0.7, 0.28), 0.6); g.add(m);
-        const mixer = new THREE.AnimationMixer(m), clip = (n) => mixer.clipAction(THREE.AnimationClip.findByName(robot.animations, n));
-        const actions = { idle: clip('Idle'), walk: clip('Running') };
-        actions.idle.play();
-        const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { mixer, actions, cur: 'idle', lb, name };
-        return g;
-    }
-    function makeFox(i) {
-        const m = THREE.SkeletonUtils.clone(fox.scene);
-        fitHeight(m, 1.6); dirty(m, new THREE.Color(0x990000), 0.5);
-        const mixer = new THREE.AnimationMixer(m);
-        mixer.clipAction(THREE.AnimationClip.findByName(fox.animations, 'Walk')).play();
-        const a = i * 1.7 + 0.5;
-        return { m, mixer, cx: Math.cos(a) * 25, cz: Math.sin(a) * 25, r: 6 + i * 2, sp: 0.15 + i * 0.03, ph: i * 2 };
-    }
-    function label(text) {
-        const c = document.createElement('canvas'); c.width = 256; c.height = 64;
-        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true }));
-        sp.scale.set(2.8, 0.7, 1); sp.userData = { c, text: '' };
-        setLabel(sp, text); return sp;
-    }
-    function setLabel(sp, text) {
-        if (sp.userData.text === text) return;
-        sp.userData.text = text;
-        const g = sp.userData.c.getContext('2d'); g.clearRect(0, 0, 256, 64);
-        g.font = 'bold 26px "Times New Roman"'; g.textAlign = 'center'; g.lineWidth = 5; g.strokeStyle = '#000'; g.fillStyle = '#e8e0c0';
-        g.strokeText(text, 128, 40); g.fillText(text, 128, 40);
-        sp.material.map.needsUpdate = true;
-    }
-    // Боец: низкополигональный персонаж в стиле старой GTA, текстуры вырезаны из фотографии
-    function crop(r, w, h, tan) {
-        const c = document.createElement('canvas'); c.width = w; c.height = h;
-        const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
-        g.drawImage(fighterImg, r[0], r[1], r[2] - r[0], r[3] - r[1], 0, 0, w, h);
-        if (tan) {   // белый фон снимка заменяем цветом подошвы
-            const d = g.getImageData(0, 0, w, h), p = d.data, t = new THREE.Color(tan);
-            for (let i = 0; i < p.length; i += 4) if (p[i] > 205 && p[i + 1] > 205 && p[i + 2] > 205 && Math.max(p[i], p[i + 1], p[i + 2]) - Math.min(p[i], p[i + 1], p[i + 2]) < 25) { p[i] = t.r * 255; p[i + 1] = t.g * 255; p[i + 2] = t.b * 255; }
-            g.putImageData(d, 0, 0);
-        }
-        const tx = new THREE.CanvasTexture(c); tx.magFilter = THREE.NearestFilter;   // пиксели, как в старых играх
-        return new THREE.MeshLambertMaterial({ map: tx, emissive: 0xffffff, emissiveMap: tx, emissiveIntensity: 0.5 });   // чуть светится, чтобы фото было видно в темноте
-    }
-    // рука: белый рукав и цвет кожи, взятый прямо с фото
-    function armMat() {
-        const p = document.createElement('canvas'); p.width = p.height = 1;
-        const pg = p.getContext('2d'); pg.drawImage(fighterImg, 282, 560, 20, 40, 0, 0, 1, 1);
-        let [r, gg, b] = pg.getImageData(0, 0, 1, 1).data;
-        if (r > 235 && gg > 225) [r, gg, b] = [222, 176, 150];   // попали в фон снимка: берём обычный тон кожи
-        const c = document.createElement('canvas'); c.width = 8; c.height = 32;
-        const g = c.getContext('2d'); g.fillStyle = `rgb(${r},${gg},${b})`; g.fillRect(0, 0, 8, 32);
-        g.fillStyle = '#e8e8e8'; g.fillRect(0, 0, 8, 9);
-        const tx = new THREE.CanvasTexture(c); tx.magFilter = THREE.NearestFilter;
-        return new THREE.MeshLambertMaterial({ map: tx, emissive: 0xffffff, emissiveMap: tx, emissiveIntensity: 0.5 });
-    }
-    const flat = (color) => new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.3 });
-    function fighterHuman(name) {
-        const g = new THREE.Group(), part = (w, h, d, m, x, y, z) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); return p; };
-        const black = flat(0x15151a), tee = flat(0xe8e8e8), jeans = crop([470, 620, 545, 880], 32, 64), skin = flat(0xd9a98a);
-        const body = part(0.84, 1.0, 0.44, [black, black, tee, black, crop([340, 275, 550, 590], 84, 126), crop([375, 455, 520, 585], 40, 40)], 0, 1.5, 0);
-        const head = part(0.62, 0.66, 0.6, [flat(0x1b1510), flat(0x1b1510), flat(0x18181a), skin, crop([385, 190, 492, 296], 64, 64), flat(0x1b1510)], 0, 2.3, 0.05);
-        const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), flat(0x1c1d20));
-        helmet.scale.set(1.0, 0.7, 1.0); helmet.position.set(0, 2.6, 0.0);
-        const rail = part(0.26, 0.16, 0.05, crop([405, 120, 470, 175], 32, 24), 0, 2.78, 0.38);
-        const limb = (w, h, mats, x, y) => { const pv = new THREE.Group(); pv.position.set(x, y, 0); pv.add(part(w, h, w, mats, 0, -h / 2, 0)); return pv; };
-        const armL = limb(0.28, 1.0, armMat(), -0.58, 1.95), armR = limb(0.28, 1.0, armMat(), 0.58, 1.95);
-        const patch = crop([330, 595, 385, 985], 32, 128);
-        const legL = limb(0.36, 1.0, [jeans, jeans, jeans, jeans, patch, jeans], -0.21, 1.0), legR = limb(0.36, 1.0, jeans, 0.21, 1.0);
-        const shoe = (r, x) => { const s = part(0.4, 0.24, 0.6, [flat(0xc4b794), flat(0xc4b794), crop(r, 32, 32, '#c4b794'), flat(0x6a6350), crop(r, 32, 32, '#c4b794'), flat(0xc4b794)], x, -0.9, 0.1); return s; };
-        legL.add(shoe([285, 1000, 378, 1092], 0)); legR.add(shoe([520, 1005, 610, 1100], 0));
-        g.add(body, head, helmet, rail, armL, armR, legL, legR);
-        const lb = label(name); lb.position.y = 3.4; g.add(lb);
-        g.userData = { armL, armR, legL, legR, lb, name };
-        return g;
-    }
+    <!-- ============ ЭКРАН 1: СПИСОК ПОЛЬЗОВАТЕЛЕЙ ============ -->
+    <div id="screen-list" class="screen active">
+        <div class="list-header">
+            <h1 class="glitch" data-text="Бобожир-связь">Бобожир-связь</h1>
+            <marquee>БОБОЖИР СМОТРИТ НА ТЕБЯ ★ не берите трубку после триана ★ вы посетитель №000666</marquee>
+            <div class="search-box">
+                <input type="text" id="search-input" placeholder="Поиск по имени...">
+            </div>
+        </div>
+        <div class="users-list" id="users-list"></div>
+        <div class="empty-state" id="empty-state" style="display:none;">
+            <div class="empty-icon">📭</div>
+            <p>Пока никого нет</p>
+            <p class="hint">Отправь другу бота, чтобы он появился здесь</p>
+        </div>
+    </div>
 
-    // Боец из fighter_walk.glb: модель игрока, SWAT-анимация и дробовик в одном GLB
-    function fighterModel(name) {
-        const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
-        fitHeight(m, 2.6);
-        m.traverse((o) => {
-            if (!o.isMesh) return;
-            o.material = o.material.clone();
-            if (o.material.map) { o.material.emissive = new THREE.Color(0xffffff); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.3; }   // чтобы не тонул в темноте
-        });
-        const clip = THREE.AnimationClip.findByName(fighterGltf.animations, 'Walk_-_like_SWAT') || fighterGltf.animations[0];
-        const mixer = new THREE.AnimationMixer(m);
-        const walkAction = clip ? mixer.clipAction(clip) : null;
-        if (walkAction) {
-            walkAction.setLoop(THREE.LoopRepeat, Infinity).setEffectiveWeight(1).setEffectiveTimeScale(0.5).play();
-            walkAction.paused = true; // hold the rifle-ready pose until this player starts moving
-        }
-        inner.add(m); g.add(inner);
-        const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, mixer, walkAction, lb, name };
-        return g;
-    }
+    <!-- ============ ЭКРАН 2: ИСХОДЯЩИЙ ЗВОНОК ============ -->
+    <div id="screen-outgoing" class="screen">
+        <div class="caller-info">
+            <div class="avatar-container">
+                <img id="out-avatar" src="" style="display:none;">
+                <div id="out-avatar-ph" class="avatar-placeholder">👤</div>
+            </div>
+            <div class="caller-name" id="out-name">...</div>
+            <div class="caller-status">Вызов...</div>
+        </div>
+        <div class="outgoing-cancel">
+            <button class="btn-round btn-danger" id="cancel-call-btn">
+                <svg viewBox="0 0 24 24" fill="white"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.7l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.1-.7-.28-.79-.73-1.68-1.36-2.66-1.85-.33-.16-.56-.51-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+            </button>
+            <span class="btn-label">Отменить</span>
+        </div>
+    </div>
 
-    function human(hue, name, look) {
-        if (look === 1 && fighterGltf) return fighterModel(name);
-        if (look === 1 && fighterImg) return fighterHuman(name);
-        if (robot) return robotHuman(hue, name);
-        const g = new THREE.Group(), cloth = mat(T.cloth(hue)), skin = mat(T.skin);
-        const part = (w, h, d, m, x, y, z) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); return p; };
-        const body = part(0.8, 1.0, 0.4, cloth, 0, 1.5, 0); body.rotation.x = 0.15;
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.66, 0.6), [skin, skin, skin, skin, mat(T.face), skin]); head.position.set(0, 2.3, 0.08); head.rotation.z = 0.08;
-        const limb = (w, h, m, x, y) => { const pv = new THREE.Group(); pv.position.set(x, y, 0); const b = part(w, h, w, m, 0, -h / 2, 0); pv.add(b); return pv; };
-        const armL = limb(0.24, 1.0, skin, -0.55, 1.95), armR = limb(0.24, 1.0, skin, 0.55, 1.95);
-        const legL = limb(0.3, 1.0, cloth, -0.2, 1.0), legR = limb(0.3, 1.0, cloth, 0.2, 1.0);
-        g.add(body, head, armL, armR, legL, legR);
-        const lb = label(name); lb.position.y = 3.2; g.add(lb);
-        g.userData = { armL, armR, legL, legR, lb, name };
-        return g;
-    }
-    function animateHuman(g, moving, t) {
-        const u = g.userData;
-        if (u.walkAction && u.mixer) {
-            u.walkAction.setEffectiveWeight(1);
-            u.walkAction.paused = !moving;
-            u.mixer.update(fdt);
-            return;
-        }
-        if (u.mixer) {
-            const want = moving ? 'walk' : 'idle';
-            if (u.cur !== want) { u.actions[want].reset().fadeIn(0.2).play(); u.actions[u.cur].fadeOut(0.2); u.cur = want; }
-            u.mixer.update(fdt);
-            return;
-        }
-        const s = moving ? Math.sin(t * 9) * 0.8 : 0;
-        u.armL.rotation.x = s; u.armR.rotation.x = -s; u.legL.rotation.x = -s; u.legR.rotation.x = s;
-        if (!moving) { u.armL.rotation.x = u.armR.rotation.x = -1.3 + Math.sin(t * 2) * 0.05; }   // руки вперёд, как зомби
-    }
-    function makeMonster() {
-        const g = new THREE.Group(), black = mat(T.dark);
-        const add = (geo, m, x, y, z) => { const p = new THREE.Mesh(geo, m); p.position.set(x, y, z); g.add(p); return p; };
-        add(new THREE.CylinderGeometry(0.22, 0.3, 2.2, 6), black, 0, 2.2, 0);
-        const head = add(new THREE.SphereGeometry(0.4, 8, 6), black, 0, 3.7, 0); head.scale.set(0.8, 1.5, 0.8);
-        const eye = new THREE.MeshBasicMaterial({ color: 0xff0000 });
-        add(new THREE.BoxGeometry(0.12, 0.06, 0.05), eye, -0.14, 3.75, 0.28); add(new THREE.BoxGeometry(0.12, 0.06, 0.05), eye, 0.14, 3.75, 0.28);
-        add(new THREE.BoxGeometry(0.1, 2.6, 0.1), black, -0.45, 2.6, 0.2).rotation.x = -0.25; add(new THREE.BoxGeometry(0.1, 2.6, 0.1), black, 0.45, 2.6, 0.2).rotation.x = -0.25;
-        add(new THREE.BoxGeometry(0.14, 1.9, 0.14), black, -0.15, 0.95, 0); add(new THREE.BoxGeometry(0.14, 1.9, 0.14), black, 0.15, 0.95, 0);
-        const l = new THREE.PointLight(0xff0000, 1.2, 9); l.position.y = 3; g.add(l);
-        g.userData.health = 5;
-        return g;
-    }
-    function shotTracer(start, end, hit) {
-        const geometry = new THREE.BufferGeometry().setFromPoints([start, end]);
-        const material = new THREE.LineBasicMaterial({ color: hit ? 0xffe28a : 0xff5544, transparent: true, opacity: 0.9 });
-        const line = new THREE.Line(geometry, material); scene.add(line);
-        setTimeout(() => { if (scene) scene.remove(line); geometry.dispose(); material.dispose(); }, 110);
-    }
-    function shootMonster() {
-        const now = performance.now();
-        if (!running || !monster || !monster.visible || now - lastShot < 650) return;
-        lastShot = now;
-        obj.ry = cameraYaw;
-        if (mine) mine.rotation.y = obj.ry;
-        socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry });
-        socket.emit('world:shoot', { yaw: cameraYaw }, (result) => {
-            if (result?.dead) showToast('Бобожир пока повержен.');
-        });
-    }
-    function onMonsterShot(d) {
-        if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.z) || !Number.isFinite(d.yaw)) return;
-        const start = new THREE.Vector3(d.x, 1.45, d.z);
-        const end = d.hit
-            ? new THREE.Vector3(d.monsterX, 1.9, d.monsterZ)
-            : start.clone().add(new THREE.Vector3(Math.sin(d.yaw), 0, Math.cos(d.yaw)).multiplyScalar(22));
-        shotTracer(start, end, !!d.hit);
-        if (d.shooter !== tgUser?.id) return;
-        if (!d.hit) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
-        else if (d.killed) showToast('Бобожир повержен! Он вернётся через 5 секунд.');
-        else showToast(`Попадание! Осталось попаданий: ${d.health}`);
-    }
-    function tree(rand) {
-        const g = new THREE.Group(), bark = mat(T.bark), h = 4 + rand() * 3;
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.35, h, 6), bark); trunk.position.y = h / 2; g.add(trunk);
-        for (let i = 0; i < 4; i++) {
-            const b = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.12, 2.2, 5), bark);
-            b.position.set(Math.cos(i * 1.6) * 0.8, h * (0.55 + i * 0.1), Math.sin(i * 1.6) * 0.8);
-            b.rotation.set(Math.sin(i * 1.6) * 1.0, 0, -Math.cos(i * 1.6) * 1.0); g.add(b);
-        }
-        return g;
-    }
-    function mushroomMesh() {
-        const g = new THREE.Group();
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 0.35, 6), new THREE.MeshLambertMaterial({ color: 0xd8d0b0 })); stem.position.y = 0.17;
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 5, 0, 7, 0, 1.6), new THREE.MeshBasicMaterial({ color: 0x55ff99 })); cap.position.y = 0.33;
-        g.add(stem, cap); return g;
-    }
-    function makePixelShaderPass() {
-        pixelShaderAllowed = String(tgUser?.id) === '1672727647';
-        const button = document.getElementById('g-shader-toggle');
-        button.hidden = !pixelShaderAllowed;
-        if (!pixelShaderAllowed) return;
-        if (!document.getElementById('game-clean-view-style')) {
-            const cleanStyle = document.createElement('style');
-            cleanStyle.id = 'game-clean-view-style';
-            cleanStyle.textContent = `
-                body.game-clean-view::before, body.game-clean-view::after { display: none !important; content: none !important; }
-                body.game-clean-view #screen-game, body.game-clean-view #screen-game * { animation: none !important; filter: none !important; }
-            `;
-            document.head.append(cleanStyle);
-        }
-        pixelShaderTarget = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
-        pixelShaderMaterial = new THREE.ShaderMaterial({
-            uniforms: { tDiffuse: { value: null }, uResolution: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } },
-            vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position, 1.0); }',
-            fragmentShader: `
-                precision mediump float;
-                uniform sampler2D tDiffuse;
-                uniform vec2 uResolution;
-                uniform float uTime;
-                varying vec2 vUv;
-                float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-                void main() {
-                    vec2 uv = vUv;
-                    float row = floor(uv.y * uResolution.y / 8.0);
-                    float tear = step(0.972, hash(vec2(row, floor(uTime * 11.0))));
-                    float tearOffset = (hash(vec2(row, floor(uTime * 23.0))) - 0.5) * 0.055 * tear;
-                    uv.x = clamp(uv.x + tearOffset, 0.0, 1.0);
-                    vec2 cell = vec2(4.0) / uResolution;
-                    uv = (floor(uv / cell) + 0.5) * cell;
-                    vec4 color = texture2D(tDiffuse, uv);
-                    float speck = step(0.997, hash(floor(vUv * uResolution / 2.0) + floor(uTime * 31.0)));
-                    float scan = 0.92 + 0.08 * step(0.5, fract(vUv.y * uResolution.y * 0.5));
-                    color.rgb *= scan;
-                    color.rgb = mix(color.rgb, vec3(0.32, 1.0, 0.42), speck * 0.75 + tear * 0.12);
-                    gl_FragColor = color;
-                }
-            `,
-            depthTest: false,
-            depthWrite: false
-        });
-        pixelShaderScene = new THREE.Scene();
-        pixelShaderCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-        const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pixelShaderMaterial);
-        quad.frustumCulled = false;
-        pixelShaderScene.add(quad);
-        button.textContent = 'УБРАТЬ ПОМЕХИ';
-    }
-    function renderGame(now) {
-        if (!pixelShaderOn || !pixelShaderMaterial) { renderer.render(scene, camera); return; }
-        pixelShaderMaterial.uniforms.uTime.value = now * 0.001;
-        pixelShaderMaterial.uniforms.tDiffuse.value = pixelShaderTarget.texture;
-        renderer.setRenderTarget(pixelShaderTarget);
-        renderer.render(scene, camera);
-        renderer.setRenderTarget(null);
-        renderer.render(pixelShaderScene, pixelShaderCamera);
-    }
+    <!-- ============ ЭКРАН 3: ВХОДЯЩИЙ ЗВОНОК (DRAG) ============ -->
+    <div id="screen-incoming" class="screen">
+        <div class="caller-info">
+            <div class="avatar-container">
+                <img id="in-avatar" src="" style="display:none;">
+                <div id="in-avatar-ph" class="avatar-placeholder">👤</div>
+            </div>
+            <div class="caller-name">Вам сыкнет <span id="in-name">...</span></div>
+            <div class="caller-status">Входящий звонок...</div>
+        </div>
+        <div class="glass-shadow-wrapper">
+            <div class="glass-container">
+                <span class="zone-text text-reject" id="label-reject">Отклонить</span>
+                <span class="zone-text text-answer" id="label-answer">Ответить</span>
+                <span class="zone-text text-syklonit" id="label-syklonit">Сыклонить</span>
+                <div class="draggable-btn" id="drag-btn">
+                    <svg viewBox="0 0 24 24"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>
+                </div>
+            </div>
+        </div>
+    </div>
 
-    // ---------- мир ----------
-    function build(init) {
-        world = init;
-        renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: false });
-        makePixelShaderPass();
-        scene = new THREE.Scene(); scene.background = new THREE.Color(0x070000); scene.fog = new THREE.FogExp2(0x070000, 0.04);
-        camera = new THREE.PerspectiveCamera(58, 1, 0.1, 120);
-        scene.add(new THREE.HemisphereLight(0x664466, 0x140404, 0.9));
-        const moonLight = new THREE.DirectionalLight(0xff5544, 0.45); moonLight.position.set(-20, 30, -20); scene.add(moonLight);
-        torch = new THREE.PointLight(0xffaa66, 1.1, 15); scene.add(torch);
-        const ground = new THREE.Mesh(new THREE.PlaneGeometry(130, 130), mat(T.mud)); ground.rotation.x = -Math.PI / 2; scene.add(ground);
-        const moon = new THREE.Mesh(new THREE.SphereGeometry(6, 12, 8), new THREE.MeshBasicMaterial({ color: 0xcc2222, fog: false })); moon.position.set(-50, 38, -70); scene.add(moon);
-        let seed = 7; const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-        for (let i = 0; i < 70; i++) {                      // мёртвые деревья, по краю гуще
-            const edge = i < 30, a = rand() * 6.28, r = edge ? world.size + 1 + rand() * 4 : rand() * world.size;
-            const x = edge ? Math.cos(a) * r : (rand() * 2 - 1) * world.size, z = edge ? Math.sin(a) * r : (rand() * 2 - 1) * world.size;
-            if (Math.hypot(x - world.atm[0], z - world.atm[1]) < 7 || Math.hypot(x - world.spawn[0], z - world.spawn[1]) < 4) continue;
-            const t = tree(rand); t.position.set(x, 0, z); scene.add(t);
-        }
-        world.graves.forEach(([x, z]) => {
-            const g = new THREE.Group();
-            const mound = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.35, 2.4), mat(T.mud)); mound.position.y = 0.17;
-            const slab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 0.25), mat(T.stone)); slab.position.set(0, 0.75, -1.3); slab.rotation.z = (rand() - .5) * 0.3;
-            g.add(mound, slab); g.position.set(x, 0, z); scene.add(g); graveMeshes.push(slab);
-        });
-        // банкомат Сбербанка и безопасный круг
-        const [ax, az] = world.atm, atm = new THREE.Group();
-        const box = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.6, 1.1), [mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), new THREE.MeshBasicMaterial({ map: T.atm }), mat(null, { color: 0x14612b })]);
-        box.position.y = 1.3; atm.add(box); atm.position.set(ax, 0, az);
-        const glow = new THREE.PointLight(0x33ff66, 1.4, 12); glow.position.set(0, 2.5, 1.5); atm.add(glow); scene.add(atm);
-        const ring = new THREE.Mesh(new THREE.RingGeometry(world.safe - 0.3, world.safe, 40), new THREE.MeshBasicMaterial({ map: T.ring, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
-        ring.rotation.x = -Math.PI / 2; ring.position.set(ax, 0.05, az); scene.add(ring);
-        if (fox) for (let i = 0; i < 4; i++) { const f = makeFox(i); scene.add(f.m); foxes.push(f); }
-        monster = makeMonster(); monster.position.set(22, 0, 22); scene.add(monster);
-        mine = human(0, 'Я', init.skin); scene.add(mine);
-        obj = { x: world.spawn[0], z: world.spawn[1], ry: 0 };
-        addEventListener('resize', resize); resize();
-    }
-    function resize() {
-        if (!renderer) return;
-        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = cleanView ? 1 : 0.6;
-        const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
-        renderer.setSize(rw, rh, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-        if (pixelShaderTarget) { pixelShaderTarget.setSize(rw, rh); pixelShaderMaterial.uniforms.uResolution.value.set(rw, rh); }
-    }
+    <!-- ============ ЭКРАН 4: АКТИВНЫЙ ЗВОНОК ============ -->
+    <div id="screen-active" class="screen">
+        <div class="caller-info">
+            <div class="avatar-container">
+                <img id="active-avatar" src="" style="display:none;">
+                <div id="active-avatar-ph" class="avatar-placeholder">👤</div>
+            </div>
+            <div class="caller-name" id="active-name">...</div>
+            <div class="caller-status" id="active-status">В звонке</div>
+        </div>
+        <div id="linking" role="status">
+            <div class="spin">👁️</div>
+            <div>Настраиваю связь с Бобожиром<span class="dots"></span></div>
+            <div class="bar"><i></i></div>
+        </div>
+        <div class="active-controls">
+            <!-- Обычный режим: 2 кнопки -->
+            <div class="dual-buttons" id="dual-buttons">
+                <div class="action-btn-wrapper">
+                    <button class="btn-round btn-danger" id="end-call-btn">
+                        <svg viewBox="0 0 24 24" fill="white"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.7l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.1-.7-.28-.79-.73-1.68-1.36-2.66-1.85-.33-.16-.56-.51-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+                    </button>
+                    <span class="btn-label">Сбросить</span>
+                </div>
+                <div class="action-btn-wrapper">
+                    <button class="btn-round btn-warning" id="syklonit-active-btn">
+                        <svg viewBox="0 0 24 24" fill="white"><path d="M12 2L1 21h22L12 2zm0 3.99L19.53 19H4.47L12 5.99zM13 16h-2v2h2v-2zm0-6h-2v4h2v-4z"/></svg>
+                    </button>
+                    <span class="btn-label">Сыклонить</span>
+                </div>
+            </div>
+            <!-- Режим сыклонита: 1 кнопка -->
+            <div class="single-button" id="single-button" style="display:none;">
+                <div class="action-btn-wrapper">
+                    <button class="btn-round btn-danger" id="liquidate-btn">
+                        <svg viewBox="0 0 24 24" fill="white"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.7l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.1-.7-.28-.79-.73-1.68-1.36-2.66-1.85-.33-.16-.56-.51-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></svg>
+                    </button>
+                    <span class="btn-label">Ликвидировать звонок</span>
+                </div>
+            </div>
+        </div>
+    </div>
 
-    // ---------- сеть ----------
-    function onState(s) {
-        state = s;
-        const seen = new Set();
-        for (const [id, x, z, ry, name, hue, dig, pocket, skin] of s.p) {
-            seen.add(id);
-            if (id === tgUser?.id) continue;
-            let o = others.get(id);
-            if (!o) { o = { m: human(hue, name, skin), x, z }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
-            Object.assign(o, { tx: x, tz: z, try: ry, dig, pocket, name });
-        }
-        for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.m); others.delete(id); }
-        const ids = new Set(s.u.map((u) => u[0]));
-        for (const [id, m] of mushrooms) if (!ids.has(id)) { scene.remove(m); mushrooms.delete(id); picked.delete(id); }
-        for (const [id, x, z] of s.u) if (!mushrooms.has(id)) { const m = mushroomMesh(); m.position.set(x, 0, z); scene.add(m); mushrooms.set(id, m); }
-        s.g.forEach((ready, i) => graveMeshes[i].material.color.setHex(ready ? 0xffffff : 0x552222));
-        monster.userData.t = s.m;
-        if (Array.isArray(s.m)) {
-            monster.userData.health = s.m[2] ?? 5;
-            monster.userData.deadUntil = s.m[3] ?? 0;
-            monster.userData.hitUntil = s.m[4] ?? 0;
-            monster.visible = !monster.userData.deadUntil || Date.now() >= monster.userData.deadUntil;
-        }
-    }
-    function onMe(m) {
-        info = { ...info, ...m };
-        if (m.tp) { obj.x = m.tp[0]; obj.z = m.tp[1]; }
-        if (m.msg) showToast(m.msg);
-        hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
-    }
-    const handlers = { 'world:state': onState, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
-        'world:dig': (d) => { digEnd = Date.now() + d.ms; },
-        'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
+    <div id="screen-weather" class="screen">
+        <h1 class="glitch" data-text="Росгидропордмет">Росгидропордмет</h1>
+        <select id="city"></select>
+        <div class="scroll" id="weather"></div>
+    </div>
+    <div id="screen-time" class="screen">
+        <h1 class="glitch" data-text="Сыквремя">Сыквремя</h1>
+        <div class="scroll">
+            <div class="box center"><div id="clock"></div><div id="phase"></div><div id="left"></div></div>
+            <table id="schedule"></table>
+            <button class="old-btn" id="notify-btn">Уведомлять о смене времени</button>
+        </div>
+    </div>
+    <div id="screen-bank" class="screen">
+        <h1 class="glitch" data-text="Сыкбанк">Сыкбанк</h1>
+        <div class="scroll">
+            <div class="box center"><div id="syk">0</div>сыктелей<br><small>Звонок стоит 1 сыктель в минуту (платит тот, кто звонит). Дедушка Кочоз звонит бесплатно.</small></div>
+            <button class="old-btn" id="skin-btn">Скин в игре</button>
+            <button class="old-btn" id="play-btn">☠ Идти на Бобожир-погост (3D)</button>
+            <small>Модели: Robot Expressive (CC0), лиса PixelMannen (CC0) и @tomkranis (CC-BY 4.0)</small>
+            <div class="box">Наличка в карманах: <b id="pocket">0</b><br><small>Деньги, найденные в игре, попадут на баланс только через банкомат Сбербанка в игре.</small></div>
+            <div class="box">Перевод: <select id="send-to"></select> <input id="send-n" type="number" min="1" placeholder="сколько"> <button class="old-btn" id="send-btn">Отслюнявить</button></div>
+        </div>
+    </div>
+    <div id="screen-game" class="screen">
+        <canvas id="gl"></canvas>
+        <div id="hud"></div>
+        <button id="g-exit">✖</button>
+        <div id="g-hint"></div>
+        <button id="g-shader-toggle" class="old-btn" type="button" hidden>ПОМЕХИ: ВЫКЛ</button>
+        <button id="g-shoot" class="old-btn" type="button">СТРЕЛЯТЬ</button>
+        <div id="g-dig"><i></i></div>
+        <button class="old-btn" id="g-act"></button>
+        <div id="joy"><i></i></div>
+    </div>
+    <nav id="tabs">
+        <button data-screen="screen-list" class="on">☎ Связь</button>
+        <button data-screen="screen-weather">☁ Погода</button>
+        <button data-screen="screen-time">⌛ Время</button>
+        <button data-screen="screen-bank">☠ Банк</button>
+        <button data-screen="screen-game">🌑 Игра</button>
+    </nav>
+    <div id="toast" class="toast"></div>
+    <script src="clock.js?v=2"></script>
+    <script src="music.js?v=1"></script>
+    <script src="app.js?v=27"></script>
+    <script src="three.min.js?v=2"></script>
+    <script src="GLTFLoader.js?v=1"></script>
+    <script src="SkeletonUtils.js?v=1"></script>
+    <script src="sections.js?v=7"></script>
+    <script src="game.js?v=12"></script>
+</body>
+</html>
 
-    // ---------- цикл ----------
-    function frame(now) {
-        raf = requestAnimationFrame(frame);
-        const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; walk += dt; fdt = dt;
-        let ix = stick.x + (keys.d || keys.ArrowRight ? 1 : 0) - (keys.a || keys.ArrowLeft ? 1 : 0);
-        let iz = stick.z + (keys.s || keys.ArrowDown ? 1 : 0) - (keys.w || keys.ArrowUp ? 1 : 0);
-        const len = Math.hypot(ix, iz), moving = len > 0.15;
-        if (moving) {
-            const moveX = ix * Math.cos(cameraYaw) + iz * Math.sin(cameraYaw);
-            const moveZ = -ix * Math.sin(cameraYaw) + iz * Math.cos(cameraYaw);
-            const k = Math.min(1, len) / len * 5.2 * dt;
-            obj.x = Math.max(-world.size, Math.min(world.size, obj.x + moveX * k)); obj.z = Math.max(-world.size, Math.min(world.size, obj.z + moveZ * k));
-            obj.ry = Math.atan2(moveX, moveZ);
-        }
-        mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
-        setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
-        if (now - sent > 100) { sent = now; socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry }); }
-        for (const o of others.values()) {
-            o.m.position.x += (o.tx - o.m.position.x) * 0.25; o.m.position.z += (o.tz - o.m.position.z) * 0.25;
-            const mv = Math.hypot(o.tx - o.m.position.x, o.tz - o.m.position.z) > 0.05;
-            o.m.rotation.y = o.try; animateHuman(o.m, mv, walk);
-            setLabel(o.m.userData.lb, `${o.name}${o.pocket ? ' · ' + o.pocket : ''}`);
-        }
-        if (monster.userData.t) {
-            const [mx, mz, health = 5, deadUntil = 0, hitUntil = 0] = monster.userData.t;
-            const dx = mx - monster.position.x, dz = mz - monster.position.z;
-            monster.position.x += dx * 0.2; monster.position.z += dz * 0.2;
-            if (Math.hypot(dx, dz) > 0.02) monster.rotation.y = Math.atan2(dx, dz);
-            monster.userData.health = health;
-            monster.userData.deadUntil = deadUntil;
-            monster.userData.hitUntil = hitUntil;
-            monster.visible = !deadUntil || Date.now() >= deadUntil;
-            const hitPulse = Date.now() < hitUntil ? 1.12 : 1;
-            monster.scale.set(hitPulse, 1 + Math.sin(now / 120) * 0.02, hitPulse);
-        }
-        for (const f of foxes) {   // лисы бродят кругами
-            const a = walk * f.sp + f.ph;
-            f.m.position.set(f.cx + Math.cos(a) * f.r, 0, f.cz + Math.sin(a) * f.r);
-            f.m.rotation.y = -a; f.mixer.update(dt);
-        }
-        for (const m of mushrooms.values()) m.children[1].position.y = 0.33 + Math.sin(now / 300 + m.position.x) * 0.03;
-        // грибы подбираются сами
-        for (const [id, m] of mushrooms) if (!picked.has(id) && Math.hypot(m.position.x - obj.x, m.position.z - obj.z) < 1.8) { picked.add(id); socket.emit('world:pick', { id }); }
-        // что можно сделать рядом
-        let act = null;
-        if (Math.hypot(obj.x - world.atm[0], obj.z - world.atm[1]) < 3.4) act = { text: `В банкомат Сбербанка (${info.pocket || 0})`, run: () => socket.emit('world:deposit') };
-        else world.graves.forEach(([x, z], i) => { if (!act && Math.hypot(obj.x - x, obj.z - z) < 3) act = { text: state?.g[i] ? 'Копать могилу (6 с)' : 'Могила пуста', run: () => socket.emit('world:dig', { i }) }; });
-        actBtn.style.display = act ? 'block' : 'none';
-        if (act) { actBtn.textContent = act.text; actBtn.onclick = act.run; }
-        digBar.style.display = digEnd ? 'block' : 'none';
-        if (digEnd) digBar.firstElementChild.style.width = `${Math.min(100, 100 - (digEnd - Date.now()) / 60)}%`;
-        const md = Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z);
-        hint.textContent = !monster.visible ? 'БОБОЖИР ПОВЕРЖЕН — скоро вернётся.' : md < 10 ? 'БОБОЖИР РЯДОМ! Поверни камеру к нему и нажми «СТРЕЛЯТЬ».' : 'Собирай грибы, копай могилы. Деньги попадут в банк только через банкомат.';
-        // камера и фонарь
-        const shake = cleanView ? 0 : (md < 9 ? (9 - md) * 0.02 : 0);
-        const orbitX = Math.sin(cameraYaw) * cameraDistance, orbitZ = Math.cos(cameraYaw) * cameraDistance;
-        const cameraHeight = 1 + Math.tan(cameraPitch) * cameraDistance;
-        camera.position.x += (obj.x + orbitX - camera.position.x) * 0.12 + (Math.random() - .5) * shake;
-        camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
-        camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
-        camera.lookAt(obj.x, 1, obj.z);
-        torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = cleanView ? 1.0 : 1.0 + Math.random() * 0.25;
-        renderGame(now);
-    }
-
-    // ---------- управление ----------
-    addEventListener('keydown', (e) => {
-        if (!screen.classList.contains('active') || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
-        keys[e.key.toLowerCase()] = true; keys[e.key] = true;
-        if ('wasd'.includes(e.key.toLowerCase()) || e.key.startsWith('Arrow')) e.preventDefault();
-        if (!e.repeat && (e.key.toLowerCase() === 'f' || e.code === 'Space')) { e.preventDefault(); shootMonster(); }
-        if (!e.repeat && e.key.toLowerCase() === 'e' && actBtn.style.display !== 'none') { e.preventDefault(); actBtn.click(); }
-    });
-    addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; keys[e.key] = false; });
-    document.getElementById('g-shoot').addEventListener('click', shootMonster);
-    document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
-        if (!pixelShaderAllowed) return;
-        pixelShaderOn = false;
-        cleanView = true;
-        document.body.classList.add('game-clean-view');
-        e.currentTarget.textContent = 'ПОМЕХИ УБРАНЫ';
-        e.currentTarget.setAttribute('aria-pressed', 'true');
-        e.currentTarget.disabled = true;
-        resize();
-    });
-    const canvas = document.getElementById('gl');
-    const coarsePointer = matchMedia('(pointer: coarse)').matches;
-    const positionJoystick = () => {
-        if (!coarsePointer) { joy.classList.remove('visible'); return; }
-        const bounds = screen.getBoundingClientRect();
-        const w = bounds.width || innerWidth, h = bounds.height || innerHeight;
-        joy.style.left = `${Math.max(82, Math.min(w - 82, w * 0.18))}px`;
-        joy.style.top = `${h - Math.max(165, Math.min(195, h * 0.2))}px`;
-        joy.style.bottom = 'auto';
-        joy.style.transform = 'translate(-50%, -50%)';
-        joy.classList.add('visible');
-    };
-    const getJoyCenter = () => {
-        const bounds = joy.getBoundingClientRect();
-        return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
-    };
-    addEventListener('resize', positionJoystick);
-    const clampCameraDistance = (distance) => Math.max(5, Math.min(18, distance));
-    const setStick = (e) => {
-        if (!coarsePointer) return;
-        const center = getJoyCenter();
-        const radius = 55;
-        let dx = e.clientX - center.x, dy = e.clientY - center.y;
-        const distance = Math.hypot(dx, dy);
-        if (distance > radius) { dx *= radius / distance; dy *= radius / distance; }
-        stick.x = dx / radius; stick.z = dy / radius;
-        knob.style.transform = `translate(${dx}px,${dy}px)`;
-    };
-    const stopStick = () => {
-        jid = null; stick.x = stick.z = 0;
-        knob.style.transform = '';
-    };
-    const pointerDistance = () => {
-        const points = [...activePointers.values()].slice(0, 2);
-        return points.length < 2 ? 0 : Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
-    };
-    canvas.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        e.preventDefault();
-        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        canvas.setPointerCapture(e.pointerId);
-        if (activePointers.size >= 2) {
-            cameraDrag = null;
-            stopStick();
-            pinchStartDistance = pointerDistance();
-            pinchStartCameraDistance = cameraDistance;
-            return;
-        }
-        if (coarsePointer && e.pointerType === 'touch') {
-            const center = getJoyCenter();
-            if (Math.hypot(e.clientX - center.x, e.clientY - center.y) <= 92) {
-                jid = e.pointerId;
-                setStick(e);
-                return;
-            }
-        }
-        cameraDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
-    });
-    canvas.addEventListener('pointermove', (e) => {
-        const point = activePointers.get(e.pointerId);
-        if (!point) return;
-        point.x = e.clientX; point.y = e.clientY;
-        if (activePointers.size >= 2) {
-            const distance = pointerDistance();
-            if (pinchStartDistance > 0 && distance > 0) cameraDistance = clampCameraDistance(pinchStartCameraDistance * pinchStartDistance / distance);
-            return;
-        }
-        if (jid === e.pointerId) { setStick(e); return; }
-        if (!cameraDrag || cameraDrag.id !== e.pointerId) return;
-        const dx = e.clientX - cameraDrag.x, dy = e.clientY - cameraDrag.y;
-        if (Math.abs(dx) + Math.abs(dy) > 3) cameraDrag.moved = true;
-        if (cameraDrag.moved) {
-            cameraYaw -= dx * 0.008;
-            cameraPitch = Math.max(0.18, Math.min(1.35, cameraPitch + dy * 0.008));
-        }
-        cameraDrag.x = e.clientX; cameraDrag.y = e.clientY;
-    });
-    const endPointerGesture = (e) => {
-        activePointers.delete(e.pointerId);
-        if (cameraDrag?.id === e.pointerId) cameraDrag = null;
-        if (jid === e.pointerId) stopStick();
-        if (activePointers.size < 2) pinchStartDistance = 0;
-    };
-    canvas.addEventListener('pointerup', endPointerGesture); canvas.addEventListener('pointercancel', endPointerGesture);
-    canvas.addEventListener('wheel', (e) => {
-        e.preventDefault();
-        cameraDistance = clampCameraDistance(cameraDistance + Math.sign(e.deltaY) * 0.9);
-    }, { passive: false });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    document.getElementById('g-exit').onclick = () => document.querySelector('#tabs button').click();
-
-    function start() {
-        if (running || !socket?.connected || !socket.authenticated) return;
-        running = true;
-        positionJoystick();
-        if (cleanView) document.body.classList.add('game-clean-view');
-        if (!T) makeTextures();
-        socket.emit('world:join', null, (init) => {
-            (world ? Promise.resolve() : loadModels()).then(() => {
-                if (!running) return socket.emit('world:leave');
-                if (!world) build(init); else resize();
-                Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
-                socket.emit('world:sync');
-                last = performance.now(); raf = requestAnimationFrame(frame);
-            });
-        });
-    }
-    function leave() {
-        if (!running) return;
-        running = false; cancelAnimationFrame(raf);
-        document.body.classList.remove('game-clean-view');
-        Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
-        socket.emit('world:leave'); stopStick();
-        activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
-        Object.keys(keys).forEach((key) => { keys[key] = false; });
-        if (monster) monster.userData.t = null;
-    }
-    new MutationObserver(() => (screen.classList.contains('active') ? start() : leave())).observe(screen, { attributes: true, attributeFilter: ['class'] });
-    return { start, leave };
-})();
