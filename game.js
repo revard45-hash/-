@@ -10,8 +10,8 @@ const Game = (() => {
     let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
     let cameraYaw = 0, cameraPitch = 0.75, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
     const activePointers = new Map();
-    let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null, joyCenter = null;
-    let pixelShaderAllowed = false, pixelShaderOn = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
+    let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null;
+    let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     const keys = {}, stick = { x: 0, z: 0 };
 
     // ---------- текстуры (рисуются на лету) ----------
@@ -53,7 +53,7 @@ const Game = (() => {
             const loader = new THREE.GLTFLoader(); let left = 3;
             const done = () => { if (!--left) resolve(); };
             loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
-            loader.load('fighter_walk.glb?v=1', (g) => { fighterGltf = g; done(); }, undefined, done);
+            loader.load('fighter_walk.glb?v=2', (g) => { fighterGltf = g; done(); }, undefined, done);
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
@@ -161,7 +161,7 @@ const Game = (() => {
         const mixer = new THREE.AnimationMixer(m);
         const walkAction = clip ? mixer.clipAction(clip) : null;
         if (walkAction) {
-            walkAction.setLoop(THREE.LoopRepeat, Infinity).setEffectiveWeight(1).play();
+            walkAction.setLoop(THREE.LoopRepeat, Infinity).setEffectiveWeight(1).setEffectiveTimeScale(0.5).play();
             walkAction.paused = true; // hold the rifle-ready pose until this player starts moving
         }
         inner.add(m); g.add(inner);
@@ -267,6 +267,15 @@ const Game = (() => {
         const button = document.getElementById('g-shader-toggle');
         button.hidden = !pixelShaderAllowed;
         if (!pixelShaderAllowed) return;
+        if (!document.getElementById('game-clean-view-style')) {
+            const cleanStyle = document.createElement('style');
+            cleanStyle.id = 'game-clean-view-style';
+            cleanStyle.textContent = `
+                body.game-clean-view::before, body.game-clean-view::after { display: none !important; content: none !important; }
+                body.game-clean-view #screen-game, body.game-clean-view #screen-game * { animation: none !important; filter: none !important; }
+            `;
+            document.head.append(cleanStyle);
+        }
         pixelShaderTarget = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
         pixelShaderMaterial = new THREE.ShaderMaterial({
             uniforms: { tDiffuse: { value: null }, uResolution: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } },
@@ -302,7 +311,7 @@ const Game = (() => {
         const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pixelShaderMaterial);
         quad.frustumCulled = false;
         pixelShaderScene.add(quad);
-        button.textContent = 'ПОМЕХИ: ВЫКЛ';
+        button.textContent = 'УБРАТЬ ПОМЕХИ';
     }
     function renderGame(now) {
         if (!pixelShaderOn || !pixelShaderMaterial) { renderer.render(scene, camera); return; }
@@ -354,7 +363,7 @@ const Game = (() => {
     }
     function resize() {
         if (!renderer) return;
-        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = 0.6;   // низкое разрешение = «пиксельный» ужас и быстрее
+        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = cleanView ? 1 : 0.6;
         const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
         renderer.setSize(rw, rh, false); camera.aspect = w / h; camera.updateProjectionMatrix();
         if (pixelShaderTarget) { pixelShaderTarget.setSize(rw, rh); pixelShaderMaterial.uniforms.uResolution.value.set(rw, rh); }
@@ -432,7 +441,7 @@ const Game = (() => {
         for (const f of foxes) {   // лисы бродят кругами
             const a = walk * f.sp + f.ph;
             f.m.position.set(f.cx + Math.cos(a) * f.r, 0, f.cz + Math.sin(a) * f.r);
-            f.m.rotation.y = -a + Math.PI; f.mixer.update(dt);
+            f.m.rotation.y = -a; f.mixer.update(dt);
         }
         for (const m of mushrooms.values()) m.children[1].position.y = 0.33 + Math.sin(now / 300 + m.position.x) * 0.03;
         // грибы подбираются сами
@@ -448,14 +457,14 @@ const Game = (() => {
         const md = Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z);
         hint.textContent = !monster.visible ? 'БОБОЖИР ПОВЕРЖЕН — скоро вернётся.' : md < 10 ? 'БОБОЖИР РЯДОМ! Поверни камеру к нему и нажми «СТРЕЛЯТЬ».' : 'Собирай грибы, копай могилы. Деньги попадут в банк только через банкомат.';
         // камера и фонарь
-        const shake = md < 9 ? (9 - md) * 0.02 : 0;
+        const shake = cleanView ? 0 : (md < 9 ? (9 - md) * 0.02 : 0);
         const orbitX = Math.sin(cameraYaw) * cameraDistance, orbitZ = Math.cos(cameraYaw) * cameraDistance;
         const cameraHeight = 1 + Math.tan(cameraPitch) * cameraDistance;
         camera.position.x += (obj.x + orbitX - camera.position.x) * 0.12 + (Math.random() - .5) * shake;
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
-        torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = 1.0 + Math.random() * 0.25;
+        torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = cleanView ? 1.0 : 1.0 + Math.random() * 0.25;
         renderGame(now);
     }
 
@@ -471,26 +480,45 @@ const Game = (() => {
     document.getElementById('g-shoot').addEventListener('click', shootMonster);
     document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
         if (!pixelShaderAllowed) return;
-        pixelShaderOn = !pixelShaderOn;
-        e.currentTarget.textContent = `ПОМЕХИ: ${pixelShaderOn ? 'ВКЛ' : 'ВЫКЛ'}`;
-        e.currentTarget.setAttribute('aria-pressed', String(pixelShaderOn));
+        pixelShaderOn = false;
+        cleanView = true;
+        document.body.classList.add('game-clean-view');
+        e.currentTarget.textContent = 'ПОМЕХИ УБРАНЫ';
+        e.currentTarget.setAttribute('aria-pressed', 'true');
+        e.currentTarget.disabled = true;
+        resize();
     });
     const canvas = document.getElementById('gl');
     const coarsePointer = matchMedia('(pointer: coarse)').matches;
+    const positionJoystick = () => {
+        if (!coarsePointer) { joy.classList.remove('visible'); return; }
+        const bounds = screen.getBoundingClientRect();
+        const w = bounds.width || innerWidth, h = bounds.height || innerHeight;
+        joy.style.left = `${Math.max(82, Math.min(w - 82, w * 0.18))}px`;
+        joy.style.top = `${h - Math.max(165, Math.min(195, h * 0.2))}px`;
+        joy.style.bottom = 'auto';
+        joy.style.transform = 'translate(-50%, -50%)';
+        joy.classList.add('visible');
+    };
+    const getJoyCenter = () => {
+        const bounds = joy.getBoundingClientRect();
+        return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 };
+    };
+    addEventListener('resize', positionJoystick);
     const clampCameraDistance = (distance) => Math.max(5, Math.min(18, distance));
     const setStick = (e) => {
-        if (!joyCenter) return;
+        if (!coarsePointer) return;
+        const center = getJoyCenter();
         const radius = 55;
-        let dx = e.clientX - joyCenter.x, dy = e.clientY - joyCenter.y;
+        let dx = e.clientX - center.x, dy = e.clientY - center.y;
         const distance = Math.hypot(dx, dy);
         if (distance > radius) { dx *= radius / distance; dy *= radius / distance; }
         stick.x = dx / radius; stick.z = dy / radius;
         knob.style.transform = `translate(${dx}px,${dy}px)`;
     };
     const stopStick = () => {
-        jid = null; joyCenter = null; stick.x = stick.z = 0;
+        jid = null; stick.x = stick.z = 0;
         knob.style.transform = '';
-        joy.classList.remove('visible');
     };
     const pointerDistance = () => {
         const points = [...activePointers.values()].slice(0, 2);
@@ -508,17 +536,15 @@ const Game = (() => {
             pinchStartCameraDistance = cameraDistance;
             return;
         }
-        const bounds = screen.getBoundingClientRect();
-        if (coarsePointer && e.pointerType === 'touch' && e.clientY >= bounds.top + bounds.height * 0.38) {
-            jid = e.pointerId;
-            joyCenter = { x: e.clientX, y: e.clientY };
-            joy.style.left = `${e.clientX - bounds.left}px`;
-            joy.style.top = `${e.clientY - bounds.top}px`;
-            joy.classList.add('visible');
-            setStick(e);
-        } else {
-            cameraDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+        if (coarsePointer && e.pointerType === 'touch') {
+            const center = getJoyCenter();
+            if (Math.hypot(e.clientX - center.x, e.clientY - center.y) <= 92) {
+                jid = e.pointerId;
+                setStick(e);
+                return;
+            }
         }
+        cameraDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
     });
     canvas.addEventListener('pointermove', (e) => {
         const point = activePointers.get(e.pointerId);
@@ -556,6 +582,8 @@ const Game = (() => {
     function start() {
         if (running || !socket?.connected || !socket.authenticated) return;
         running = true;
+        positionJoystick();
+        if (cleanView) document.body.classList.add('game-clean-view');
         if (!T) makeTextures();
         socket.emit('world:join', null, (init) => {
             (world ? Promise.resolve() : loadModels()).then(() => {
@@ -570,6 +598,7 @@ const Game = (() => {
     function leave() {
         if (!running) return;
         running = false; cancelAnimationFrame(raf);
+        document.body.classList.remove('game-clean-view');
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
         socket.emit('world:leave'); stopStick();
         activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
