@@ -6,7 +6,7 @@
     <title>Бобожир-связь</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=6">
+    <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -139,6 +139,14 @@
         <div id="hud"></div>
         <button id="g-exit">✖</button>
         <div id="g-hint"></div>
+        <button id="g-shader-toggle" class="old-btn" type="button" hidden>ПОМЕХИ: ВЫКЛ</button>
+        <div id="g-camera-controls" aria-label="Управление камерой">
+            <button id="g-camera-left" type="button" aria-label="Повернуть камеру влево">↶</button>
+            <button id="g-zoom-in" type="button" aria-label="Приблизить камеру">+</button>
+            <button id="g-zoom-out" type="button" aria-label="Отдалить камеру">−</button>
+            <button id="g-camera-right" type="button" aria-label="Повернуть камеру вправо">↷</button>
+        </div>
+        <button id="g-shoot" class="old-btn" type="button">СТРЕЛЯТЬ</button>
         <div id="g-dig"><i></i></div>
         <button class="old-btn" id="g-act"></button>
         <div id="joy"><i></i></div>
@@ -158,6 +166,6 @@
     <script src="GLTFLoader.js?v=1"></script>
     <script src="SkeletonUtils.js?v=1"></script>
     <script src="sections.js?v=7"></script>
-    <script src="game.js?v=7"></script>
+    <script src="game.js?v=9"></script>
 </body>
 </html>

@@ -172,6 +172,10 @@ body.in-call #tabs { display: none; }
 #hud { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 10px; color: #e8e0c0; text-shadow: 0 0 4px #000, 1px 1px #000; font-size: 18px; }
 #g-exit { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 10px; width: 44px; height: 44px; font-size: 20px; background: #200; color: #fff; border: 3px outset #888; }
 #g-hint { position: absolute; top: calc(48px + env(safe-area-inset-top)); left: 10px; right: 60px; color: #ff8a8a; font-size: 13px; text-shadow: 1px 1px #000; }
+#g-shader-toggle { position: absolute; top: calc(82px + env(safe-area-inset-top)); left: 10px; z-index: 5; width: auto; max-width: calc(100% - 120px); margin: 0; padding: 8px 10px; font-size: 13px; }
+#g-camera-controls { position: absolute; top: calc(60px + env(safe-area-inset-top)); right: 10px; z-index: 5; display: flex; flex-direction: column; gap: 6px; }
+#g-camera-controls button { width: 42px; height: 38px; padding: 0; background: rgba(20,0,0,.8); color: #fff; border: 2px outset #888; font-size: 23px; touch-action: manipulation; }
+#g-shoot { position: absolute; right: 14px; bottom: calc(112px + env(safe-area-inset-bottom)); z-index: 5; width: 140px; margin: 0; }
 #g-act { position: absolute; right: 14px; bottom: calc(60px + env(safe-area-inset-bottom)); width: 170px; display: none; margin: 0; }
 #g-dig { position: absolute; left: 20%; right: 20%; bottom: calc(190px + env(safe-area-inset-bottom)); height: 14px; border: 3px ridge #800; display: none; background: #000; }
 #g-dig i { display: block; height: 100%; width: 0; background: #0f0; }

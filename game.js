@@ -8,6 +8,8 @@ const Game = (() => {
     let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
     let fighterGltf = null, fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
     let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
+    let cameraYaw = 0, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
+    let pixelShaderAllowed = false, pixelShaderOn = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     const keys = {}, stick = { x: 0, z: 0 };
 
     // ---------- текстуры (рисуются на лету) ----------
@@ -49,7 +51,7 @@ const Game = (() => {
             const loader = new THREE.GLTFLoader(); let left = 3;
             const done = () => { if (!--left) resolve(); };
             loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
-            loader.load('fighter.glb?v=7', (g) => { fighterGltf = g; done(); }, undefined, done);
+            loader.load('fighter.glb?v=9', (g) => { fighterGltf = g; done(); }, undefined, done);
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
@@ -157,9 +159,17 @@ const Game = (() => {
         const mixer = new THREE.AnimationMixer(m);
         const walkAction = clip ? mixer.clipAction(clip) : null;
         if (walkAction) walkAction.setEffectiveWeight(0).play();
+        const swayBones = [
+            { name: 'root', axis: new THREE.Vector3(0, 1, 0), amount: (t) => Math.sin(t * 0.55) * 0.012 },
+            { name: 'spine', axis: new THREE.Vector3(1, 0, 0), amount: (t) => Math.sin(t * 1.15) * 0.014 },
+            { name: 'chest', axis: new THREE.Vector3(0, 0, 1), amount: (t) => Math.sin(t * 0.8 + 0.5) * 0.01 }
+        ].map((item) => {
+            const bone = m.getObjectByName(item.name);
+            return bone ? { ...item, bone, base: bone.quaternion.clone() } : null;
+        }).filter(Boolean);
         inner.add(m); inner.scale.setScalar(2.6 / 1.89); g.add(inner);
         const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, mixer, walkAction, lb, name };
+        g.userData = { glb: inner, mixer, walkAction, swayBones, lb, name };
         return g;
     }
 
@@ -182,8 +192,11 @@ const Game = (() => {
     function animateHuman(g, moving, t) {
         const u = g.userData;
         if (u.walkAction && u.mixer) {
+            u.swayBones.forEach((item) => item.bone.quaternion.copy(item.base));
             u.walkAction.setEffectiveWeight(moving ? 1 : 0);
             u.mixer.update(fdt);
+            u.glb.position.y = moving ? 0 : Math.sin(t * 1.4) * 0.012;
+            if (!moving) u.swayBones.forEach((item) => item.bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(item.axis, item.amount(t))));
             return;
         }
         if (u.mixer) {
@@ -206,7 +219,37 @@ const Game = (() => {
         add(new THREE.BoxGeometry(0.1, 2.6, 0.1), black, -0.45, 2.6, 0.2).rotation.x = -0.25; add(new THREE.BoxGeometry(0.1, 2.6, 0.1), black, 0.45, 2.6, 0.2).rotation.x = -0.25;
         add(new THREE.BoxGeometry(0.14, 1.9, 0.14), black, -0.15, 0.95, 0); add(new THREE.BoxGeometry(0.14, 1.9, 0.14), black, 0.15, 0.95, 0);
         const l = new THREE.PointLight(0xff0000, 1.2, 9); l.position.y = 3; g.add(l);
+        g.userData.health = 5;
         return g;
+    }
+    function shotTracer(start, end, hit) {
+        const geometry = new THREE.BufferGeometry().setFromPoints([start, end]);
+        const material = new THREE.LineBasicMaterial({ color: hit ? 0xffe28a : 0xff5544, transparent: true, opacity: 0.9 });
+        const line = new THREE.Line(geometry, material); scene.add(line);
+        setTimeout(() => { if (scene) scene.remove(line); geometry.dispose(); material.dispose(); }, 110);
+    }
+    function shootMonster() {
+        const now = performance.now();
+        if (!running || !monster || !monster.visible || now - lastShot < 650) return;
+        lastShot = now;
+        obj.ry = cameraYaw;
+        if (mine) mine.rotation.y = obj.ry;
+        socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry });
+        socket.emit('world:shoot', { yaw: cameraYaw }, (result) => {
+            if (result?.dead) showToast('Бобожир пока повержен.');
+        });
+    }
+    function onMonsterShot(d) {
+        if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.z) || !Number.isFinite(d.yaw)) return;
+        const start = new THREE.Vector3(d.x, 1.45, d.z);
+        const end = d.hit
+            ? new THREE.Vector3(d.monsterX, 1.9, d.monsterZ)
+            : start.clone().add(new THREE.Vector3(Math.sin(d.yaw), 0, Math.cos(d.yaw)).multiplyScalar(22));
+        shotTracer(start, end, !!d.hit);
+        if (d.shooter !== tgUser?.id) return;
+        if (!d.hit) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
+        else if (d.killed) showToast('Бобожир повержен! Он вернётся через 5 секунд.');
+        else showToast(`Попадание! Осталось попаданий: ${d.health}`);
     }
     function tree(rand) {
         const g = new THREE.Group(), bark = mat(T.bark), h = 4 + rand() * 3;
@@ -224,11 +267,63 @@ const Game = (() => {
         const cap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 8, 5, 0, 7, 0, 1.6), new THREE.MeshBasicMaterial({ color: 0x55ff99 })); cap.position.y = 0.33;
         g.add(stem, cap); return g;
     }
+    function makePixelShaderPass() {
+        pixelShaderAllowed = String(tgUser?.id) === '1672727647';
+        const button = document.getElementById('g-shader-toggle');
+        button.hidden = !pixelShaderAllowed;
+        if (!pixelShaderAllowed) return;
+        pixelShaderTarget = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
+        pixelShaderMaterial = new THREE.ShaderMaterial({
+            uniforms: { tDiffuse: { value: null }, uResolution: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } },
+            vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position, 1.0); }',
+            fragmentShader: `
+                precision mediump float;
+                uniform sampler2D tDiffuse;
+                uniform vec2 uResolution;
+                uniform float uTime;
+                varying vec2 vUv;
+                float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+                void main() {
+                    vec2 uv = vUv;
+                    float row = floor(uv.y * uResolution.y / 8.0);
+                    float tear = step(0.972, hash(vec2(row, floor(uTime * 11.0))));
+                    float tearOffset = (hash(vec2(row, floor(uTime * 23.0))) - 0.5) * 0.055 * tear;
+                    uv.x = clamp(uv.x + tearOffset, 0.0, 1.0);
+                    vec2 cell = vec2(4.0) / uResolution;
+                    uv = (floor(uv / cell) + 0.5) * cell;
+                    vec4 color = texture2D(tDiffuse, uv);
+                    float speck = step(0.997, hash(floor(vUv * uResolution / 2.0) + floor(uTime * 31.0)));
+                    float scan = 0.92 + 0.08 * step(0.5, fract(vUv.y * uResolution.y * 0.5));
+                    color.rgb *= scan;
+                    color.rgb = mix(color.rgb, vec3(0.32, 1.0, 0.42), speck * 0.75 + tear * 0.12);
+                    gl_FragColor = color;
+                }
+            `,
+            depthTest: false,
+            depthWrite: false
+        });
+        pixelShaderScene = new THREE.Scene();
+        pixelShaderCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pixelShaderMaterial);
+        quad.frustumCulled = false;
+        pixelShaderScene.add(quad);
+        button.textContent = 'ПОМЕХИ: ВЫКЛ';
+    }
+    function renderGame(now) {
+        if (!pixelShaderOn || !pixelShaderMaterial) { renderer.render(scene, camera); return; }
+        pixelShaderMaterial.uniforms.uTime.value = now * 0.001;
+        pixelShaderMaterial.uniforms.tDiffuse.value = pixelShaderTarget.texture;
+        renderer.setRenderTarget(pixelShaderTarget);
+        renderer.render(scene, camera);
+        renderer.setRenderTarget(null);
+        renderer.render(pixelShaderScene, pixelShaderCamera);
+    }
 
     // ---------- мир ----------
     function build(init) {
         world = init;
         renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: false });
+        makePixelShaderPass();
         scene = new THREE.Scene(); scene.background = new THREE.Color(0x070000); scene.fog = new THREE.FogExp2(0x070000, 0.04);
         camera = new THREE.PerspectiveCamera(58, 1, 0.1, 120);
         scene.add(new THREE.HemisphereLight(0x664466, 0x140404, 0.9));
@@ -265,7 +360,9 @@ const Game = (() => {
     function resize() {
         if (!renderer) return;
         const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = 0.6;   // низкое разрешение = «пиксельный» ужас и быстрее
-        renderer.setSize(w * k, h * k, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+        const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
+        renderer.setSize(rw, rh, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+        if (pixelShaderTarget) { pixelShaderTarget.setSize(rw, rh); pixelShaderMaterial.uniforms.uResolution.value.set(rw, rh); }
     }
 
     // ---------- сеть ----------
@@ -285,6 +382,12 @@ const Game = (() => {
         for (const [id, x, z] of s.u) if (!mushrooms.has(id)) { const m = mushroomMesh(); m.position.set(x, 0, z); scene.add(m); mushrooms.set(id, m); }
         s.g.forEach((ready, i) => graveMeshes[i].material.color.setHex(ready ? 0xffffff : 0x552222));
         monster.userData.t = s.m;
+        if (Array.isArray(s.m)) {
+            monster.userData.health = s.m[2] ?? 5;
+            monster.userData.deadUntil = s.m[3] ?? 0;
+            monster.userData.hitUntil = s.m[4] ?? 0;
+            monster.visible = !monster.userData.deadUntil || Date.now() >= monster.userData.deadUntil;
+        }
     }
     function onMe(m) {
         info = { ...info, ...m };
@@ -292,7 +395,7 @@ const Game = (() => {
         if (m.msg) showToast(m.msg);
         hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
     }
-    const handlers = { 'world:state': onState, 'world:me': onMe, 'world:msg': (m) => showToast(m),
+    const handlers = { 'world:state': onState, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
         'world:dig': (d) => { digEnd = Date.now() + d.ms; },
         'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
 
@@ -318,10 +421,16 @@ const Game = (() => {
             setLabel(o.m.userData.lb, `${o.name}${o.pocket ? ' · ' + o.pocket : ''}`);
         }
         if (monster.userData.t) {
-            const [mx, mz] = monster.userData.t, dx = mx - monster.position.x, dz = mz - monster.position.z;
+            const [mx, mz, health = 5, deadUntil = 0, hitUntil = 0] = monster.userData.t;
+            const dx = mx - monster.position.x, dz = mz - monster.position.z;
             monster.position.x += dx * 0.2; monster.position.z += dz * 0.2;
             if (Math.hypot(dx, dz) > 0.02) monster.rotation.y = Math.atan2(dx, dz);
-            monster.scale.y = 1 + Math.sin(now / 120) * 0.02;
+            monster.userData.health = health;
+            monster.userData.deadUntil = deadUntil;
+            monster.userData.hitUntil = hitUntil;
+            monster.visible = !deadUntil || Date.now() >= deadUntil;
+            const hitPulse = Date.now() < hitUntil ? 1.12 : 1;
+            monster.scale.set(hitPulse, 1 + Math.sin(now / 120) * 0.02, hitPulse);
         }
         for (const f of foxes) {   // лисы бродят кругами
             const a = walk * f.sp + f.ph;
@@ -340,18 +449,55 @@ const Game = (() => {
         digBar.style.display = digEnd ? 'block' : 'none';
         if (digEnd) digBar.firstElementChild.style.width = `${Math.min(100, 100 - (digEnd - Date.now()) / 60)}%`;
         const md = Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z);
-        hint.textContent = md < 10 ? 'БОБОЖИР РЯДОМ! БЕГИ К БАНКОМАТУ!' : 'Собирай грибы, копай могилы. Деньги попадут в банк только через банкомат.';
+        hint.textContent = !monster.visible ? 'БОБОЖИР ПОВЕРЖЕН — скоро вернётся.' : md < 10 ? 'БОБОЖИР РЯДОМ! Поверни камеру к нему и нажми «СТРЕЛЯТЬ».' : 'Собирай грибы, копай могилы. Деньги попадут в банк только через банкомат.';
         // камера и фонарь
         const shake = md < 9 ? (9 - md) * 0.02 : 0;
-        camera.position.x += (obj.x - camera.position.x) * 0.12 + (Math.random() - .5) * shake; camera.position.z += (obj.z + 9.5 - camera.position.z) * 0.12; camera.position.y = 10 + (Math.random() - .5) * shake;
-        camera.lookAt(obj.x, 1, obj.z - 1);
+        const orbitX = Math.sin(cameraYaw) * cameraDistance, orbitZ = Math.cos(cameraYaw) * cameraDistance;
+        const cameraHeight = cameraDistance * 0.85 + 1.9;
+        camera.position.x += (obj.x + orbitX - camera.position.x) * 0.12 + (Math.random() - .5) * shake;
+        camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
+        camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
+        camera.lookAt(obj.x - Math.sin(cameraYaw), 1, obj.z - Math.cos(cameraYaw));
         torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = 1.0 + Math.random() * 0.25;
-        renderer.render(scene, camera);
+        renderGame(now);
     }
 
     // ---------- управление ----------
-    addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; keys[e.key] = true; });
+    addEventListener('keydown', (e) => {
+        keys[e.key.toLowerCase()] = true; keys[e.key] = true;
+        if (screen.classList.contains('active') && !e.repeat && (e.key.toLowerCase() === 'f' || e.code === 'Space')) { e.preventDefault(); shootMonster(); }
+    });
     addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; keys[e.key] = false; });
+    document.getElementById('g-shoot').addEventListener('click', shootMonster);
+    document.getElementById('g-camera-left').addEventListener('click', () => { cameraYaw -= Math.PI / 12; });
+    document.getElementById('g-camera-right').addEventListener('click', () => { cameraYaw += Math.PI / 12; });
+    document.getElementById('g-zoom-in').addEventListener('click', () => { cameraDistance = Math.max(5, cameraDistance - 1.5); });
+    document.getElementById('g-zoom-out').addEventListener('click', () => { cameraDistance = Math.min(18, cameraDistance + 1.5); });
+    document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
+        if (!pixelShaderAllowed) return;
+        pixelShaderOn = !pixelShaderOn;
+        e.currentTarget.textContent = `ПОМЕХИ: ${pixelShaderOn ? 'ВКЛ' : 'ВЫКЛ'}`;
+        e.currentTarget.setAttribute('aria-pressed', String(pixelShaderOn));
+    });
+    const canvas = document.getElementById('gl');
+    canvas.addEventListener('pointerdown', (e) => {
+        cameraDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+        canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+        if (!cameraDrag || cameraDrag.id !== e.pointerId) return;
+        const dx = e.clientX - cameraDrag.x, dy = e.clientY - cameraDrag.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3) cameraDrag.moved = true;
+        if (cameraDrag.moved) cameraYaw -= dx * 0.008;
+        cameraDrag.x = e.clientX; cameraDrag.y = e.clientY;
+    });
+    const endCameraDrag = (e) => { if (cameraDrag?.id === e.pointerId) cameraDrag = null; };
+    canvas.addEventListener('pointerup', endCameraDrag); canvas.addEventListener('pointercancel', endCameraDrag);
+    canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        cameraDistance = Math.max(5, Math.min(18, cameraDistance + Math.sign(e.deltaY) * 0.9));
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     let jid = null;
     const setStick = (e) => { const r = joy.getBoundingClientRect(); let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2); const d = Math.hypot(dx, dy), m = r.width / 2 - 20; if (d > m) { dx *= m / d; dy *= m / d; } stick.x = dx / m; stick.z = dy / m; knob.style.transform = `translate(${dx}px,${dy}px)`; };
     joy.addEventListener('pointerdown', (e) => { jid = e.pointerId; joy.setPointerCapture(jid); setStick(e); });
