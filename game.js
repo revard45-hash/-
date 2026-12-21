@@ -53,7 +53,19 @@ const Game = (() => {
             const loader = new THREE.GLTFLoader(); let left = 3;
             const done = () => { if (!--left) resolve(); };
             loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
-            loader.load('fighter_walk.glb?v=2', (g) => { fighterGltf = g; done(); }, undefined, done);
+            const fighterFiles = ['fighter_walk.glb?v=3', 'fighter_walk_trimmed.glb?v=3'];
+            const loadFighter = (index = 0) => {
+                if (index >= fighterFiles.length) {
+                    console.error('Не удалось загрузить модель бойца. Положи fighter_walk.glb или fighter_walk_trimmed.glb рядом с index.html.');
+                    done();
+                    return;
+                }
+                loader.load(fighterFiles[index], (g) => { fighterGltf = g; done(); }, undefined, (error) => {
+                    console.warn(`Не загрузился ${fighterFiles[index]}, пробую запасное имя.`, error);
+                    loadFighter(index + 1);
+                });
+            };
+            loadFighter();
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
