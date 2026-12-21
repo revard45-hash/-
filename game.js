@@ -51,7 +51,7 @@ const Game = (() => {
             const loader = new THREE.GLTFLoader(); let left = 3;
             const done = () => { if (!--left) resolve(); };
             loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
-            loader.load('fighter.glb?v=9', (g) => { fighterGltf = g; done(); }, undefined, done);
+            loader.load('fighter_walk.glb?v=1', (g) => { fighterGltf = g; done(); }, undefined, done);
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
@@ -146,30 +146,25 @@ const Game = (() => {
         return g;
     }
 
-    // Боец из собранной модели fighter.glb: человек с текстурами с фото, каска, жилет, маска
+    // Боец из fighter_walk.glb: модель игрока, SWAT-анимация и дробовик в одном GLB
     function fighterModel(name) {
         const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
-        m.position.y = 0.94;   // ноги ставим на землю
+        fitHeight(m, 2.6);
         m.traverse((o) => {
             if (!o.isMesh) return;
             o.material = o.material.clone();
             if (o.material.map) { o.material.emissive = new THREE.Color(0xffffff); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.3; }   // чтобы не тонул в темноте
         });
-        const clip = THREE.AnimationClip.findByName(fighterGltf.animations, 'Walk Cycle') || fighterGltf.animations[0];
+        const clip = THREE.AnimationClip.findByName(fighterGltf.animations, 'Walk_-_like_SWAT') || fighterGltf.animations[0];
         const mixer = new THREE.AnimationMixer(m);
         const walkAction = clip ? mixer.clipAction(clip) : null;
-        if (walkAction) walkAction.setEffectiveWeight(0).play();
-        const swayBones = [
-            { name: 'root', axis: new THREE.Vector3(0, 1, 0), amount: (t) => Math.sin(t * 0.55) * 0.012 },
-            { name: 'spine', axis: new THREE.Vector3(1, 0, 0), amount: (t) => Math.sin(t * 1.15) * 0.014 },
-            { name: 'chest', axis: new THREE.Vector3(0, 0, 1), amount: (t) => Math.sin(t * 0.8 + 0.5) * 0.01 }
-        ].map((item) => {
-            const bone = m.getObjectByName(item.name);
-            return bone ? { ...item, bone, base: bone.quaternion.clone() } : null;
-        }).filter(Boolean);
-        inner.add(m); inner.scale.setScalar(2.6 / 1.89); g.add(inner);
+        if (walkAction) {
+            walkAction.setLoop(THREE.LoopRepeat, Infinity).setEffectiveWeight(1).play();
+            walkAction.paused = true; // hold the rifle-ready pose until this player starts moving
+        }
+        inner.add(m); g.add(inner);
         const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, mixer, walkAction, swayBones, lb, name };
+        g.userData = { glb: inner, mixer, walkAction, lb, name };
         return g;
     }
 
@@ -192,11 +187,9 @@ const Game = (() => {
     function animateHuman(g, moving, t) {
         const u = g.userData;
         if (u.walkAction && u.mixer) {
-            u.swayBones.forEach((item) => item.bone.quaternion.copy(item.base));
-            u.walkAction.setEffectiveWeight(moving ? 1 : 0);
+            u.walkAction.setEffectiveWeight(1);
+            u.walkAction.paused = !moving;
             u.mixer.update(fdt);
-            u.glb.position.y = moving ? 0 : Math.sin(t * 1.4) * 0.012;
-            if (!moving) u.swayBones.forEach((item) => item.bone.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(item.axis, item.amount(t))));
             return;
         }
         if (u.mixer) {
