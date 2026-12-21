@@ -49,7 +49,7 @@ const Game = (() => {
             const loader = new THREE.GLTFLoader(); let left = 3;
             const done = () => { if (!--left) resolve(); };
             loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
-            loader.load('fighter.glb', (g) => { fighterGltf = g; done(); }, undefined, done);
+            loader.load('fighter.glb?v=7', (g) => { fighterGltf = g; done(); }, undefined, done);
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
@@ -146,16 +146,20 @@ const Game = (() => {
 
     // Боец из собранной модели fighter.glb: человек с текстурами с фото, каска, жилет, маска
     function fighterModel(name) {
-        const g = new THREE.Group(), inner = new THREE.Group(), m = fighterGltf.scene.clone(true);
+        const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
         m.position.y = 0.94;   // ноги ставим на землю
         m.traverse((o) => {
             if (!o.isMesh) return;
             o.material = o.material.clone();
             if (o.material.map) { o.material.emissive = new THREE.Color(0xffffff); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.3; }   // чтобы не тонул в темноте
         });
+        const clip = THREE.AnimationClip.findByName(fighterGltf.animations, 'Walk Cycle') || fighterGltf.animations[0];
+        const mixer = new THREE.AnimationMixer(m);
+        const walkAction = clip ? mixer.clipAction(clip) : null;
+        if (walkAction) walkAction.setEffectiveWeight(0).play();
         inner.add(m); inner.scale.setScalar(2.6 / 1.89); g.add(inner);
         const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, lb, name };
+        g.userData = { glb: inner, mixer, walkAction, lb, name };
         return g;
     }
 
@@ -177,11 +181,9 @@ const Game = (() => {
     }
     function animateHuman(g, moving, t) {
         const u = g.userData;
-        if (u.glb) {   // модель без скелета: шаг изображаем покачиванием
-            const k = moving ? 1 : 0;
-            u.glb.position.y = k ? Math.abs(Math.sin(t * 10)) * 0.12 : Math.sin(t * 2) * 0.02;
-            u.glb.rotation.z = k * Math.sin(t * 10) * 0.07;
-            u.glb.rotation.x = k * 0.12;
+        if (u.walkAction && u.mixer) {
+            u.walkAction.setEffectiveWeight(moving ? 1 : 0);
+            u.mixer.update(fdt);
             return;
         }
         if (u.mixer) {
