@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://permitted-universe-outreach-hardcover.trycloudflare.com';
+const SERVER_URL = 'wss://uncle-surfaces-adds-fundamental.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
