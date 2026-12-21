@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://uncle-surfaces-adds-fundamental.trycloudflare.com';
+const SERVER_URL = 'wss://visitor-ties-don-hundreds.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
