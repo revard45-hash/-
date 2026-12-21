@@ -508,7 +508,7 @@ const Game = (() => {
     document.getElementById('g-exit').onclick = () => document.querySelector('#tabs button').click();
 
     function start() {
-        if (running || !socket?.connected) return;
+        if (running || !socket?.connected || !socket.authenticated) return;
         running = true;
         if (!T) makeTextures();
         socket.emit('world:join', null, (init) => {

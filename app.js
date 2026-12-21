@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://william-refresh-indianapolis-apart.trycloudflare.com';
+const SERVER_URL = 'wss://spread-ascii-bless-elizabeth.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
@@ -21,9 +21,7 @@ if (tg) {
     // чтобы слайд вниз не сворачивал мини-приложение (iPhone)
     try { tg.disableVerticalSwipes(); } catch (_) {}
     if (isMobile) { try { tg.requestFullscreen(); } catch(e) {} }
-    tgUser = tg.initDataUnsafe?.user || null;
-} else {
-    tgUser = { id: 'dev_123', first_name: 'Dev', username: 'devuser' };
+    tgUser = null;
 }
 
 function initAudioContext() {
@@ -140,9 +138,19 @@ function connectSocket() {
     socket = io(SERVER_URL, { reconnection: true });
 
     socket.on('connect', () => {
-        socket.emit('auth', { initData: tg?.initData || null, devUser: tg ? null : tgUser }, (res) => {
-            if (res.ok) { allUsers = res.users || []; renderUsers(allUsers); }
+        const browserSession = localStorage.getItem('bobozhir.browserSession');
+        const initData = tg?.initData || null;
+        socket.emit('auth', { initData, browserSession }, (res) => {
+            if (res?.ok) return completeLogin(res);
+            if (browserSession) localStorage.removeItem('bobozhir.browserSession');
+            showLoginGate(initData ? 'Telegram не подтвердил вход. Попробуйте войти через бота.' : 'Войдите через Telegram, чтобы открыть игру.');
+            resumeBrowserLogin();
         });
+    });
+
+    socket.on('disconnect', () => {
+        socket.authenticated = false;
+        if (currentCall) { showToast('Связь потеряна'); goToList(); }
     });
 
     socket.on('call:incoming', (data) => {
@@ -165,8 +173,74 @@ function connectSocket() {
     socket.on('say', playSay);
     socket.on('voice:ready', voiceReady);
     socket.on('note', showToast);
-    socket.on('disconnect', () => { if (currentCall) { showToast('Связь потеряна'); goToList(); } });
 }
+
+const loginGate = document.getElementById('login-gate');
+const loginStatus = document.getElementById('login-status');
+const loginButton = document.getElementById('browser-login-btn');
+const loginLink = document.getElementById('browser-login-link');
+let loginPoll = null;
+
+function showLoginGate(message) {
+    if (loginGate) loginGate.classList.add('visible');
+    if (loginStatus && message) loginStatus.textContent = message;
+}
+
+function completeLogin(res) {
+    socket.authenticated = true;
+    tgUser = res.user || null;
+    allUsers = res.users || [];
+    renderUsers(allUsers);
+    loginGate?.classList.remove('visible');
+    if (res.session) localStorage.setItem('bobozhir.browserSession', res.session);
+    sessionStorage.removeItem('bobozhir.pendingAuthCode');
+    if (loginPoll) { clearInterval(loginPoll); loginPoll = null; }
+}
+
+function resumeBrowserLogin() {
+    const code = sessionStorage.getItem('bobozhir.pendingAuthCode');
+    if (!code || loginPoll) return;
+    loginStatus.textContent = 'Подтвердите вход в Telegram. Ожидаю подтверждение…';
+    loginPoll = setInterval(() => {
+        if (!socket?.connected) return;
+        socket.emit('browser:auth:claim', { code }, (res) => {
+            if (res?.ok) completeLogin(res);
+            else if (!res?.pending) {
+                clearInterval(loginPoll); loginPoll = null;
+                sessionStorage.removeItem('bobozhir.pendingAuthCode');
+                loginStatus.textContent = 'Ссылка истекла. Нажмите кнопку, чтобы создать новую.';
+            }
+        });
+    }, 1500);
+}
+
+function beginBrowserLogin() {
+    if (!socket?.connected) {
+        loginStatus.textContent = 'Сервер пока недоступен. Подождите и попробуйте снова.';
+        return;
+    }
+    loginButton.disabled = true;
+    loginStatus.textContent = 'Создаю ссылку для подтверждения…';
+    const telegramWindow = window.open('about:blank', '_blank');
+    if (telegramWindow) telegramWindow.opener = null;
+    socket.emit('browser:auth:create', null, (res) => {
+        loginButton.disabled = false;
+        if (!res?.ok || !res.url || !res.code) {
+            if (telegramWindow && !telegramWindow.closed) telegramWindow.close();
+            loginStatus.textContent = 'Не удалось создать ссылку. Попробуйте ещё раз.';
+            return;
+        }
+        sessionStorage.setItem('bobozhir.pendingAuthCode', res.code);
+        loginLink.href = res.url;
+        loginLink.hidden = !!telegramWindow;
+        if (telegramWindow && !telegramWindow.closed) telegramWindow.location.replace(res.url);
+        loginStatus.textContent = 'Откройте бота и нажмите «Запустить». Ссылка действует 5 минут.';
+        resumeBrowserLogin();
+    });
+}
+
+loginButton?.addEventListener('click', beginBrowserLogin);
+if (!tg?.initData) showLoginGate('Войдите через Telegram, чтобы открыть игру.');
 
 function showScreen(id) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));

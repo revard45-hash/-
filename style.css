@@ -182,3 +182,12 @@ body.in-call #tabs { display: none; }
 #joy { position: absolute; left: 14px; bottom: calc(40px + env(safe-area-inset-bottom)); width: 150px; height: 150px; border-radius: 50%; border: 3px ridge #800; background: rgba(40,0,0,.35); display: flex; align-items: center; justify-content: center; touch-action: none; }
 #joy i { width: 60px; height: 60px; border-radius: 50%; background: rgba(200,60,60,.6); border: 2px solid #fff3; pointer-events: none; }
 body.in-game #tabs { display: none; }
+
+.login-gate { position: fixed; inset: 0; z-index: 5000; display: none; align-items: center; justify-content: center; padding: 24px; background: rgba(0,0,0,.94); }
+.login-gate.visible { display: flex; }
+.login-card { width: min(100%, 420px); padding: 28px 22px; border: 3px ridge #800; background: #090909; text-align: center; box-shadow: 0 0 30px #400; }
+.login-card h1 { margin: 0 0 14px; color: #0f0; font: bold 25px "Courier New", monospace; }
+.login-card p { color: #ddd; line-height: 1.5; }
+.login-card .old-btn { display: inline-block; width: 100%; margin: 14px 0 0; text-decoration: none; }
+.login-card [hidden] { display: none !important; }
+#login-status { min-height: 42px; margin-bottom: 0; color: #aaa; font: 14px/1.5 "Courier New", monospace; }
