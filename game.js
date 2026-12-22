@@ -175,8 +175,7 @@ const Game = (() => {
     function fighterModel(name) {
         const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
         fitHeight(m, 2.6);
-        const rootMotionLocks = ['root', 'pelvis'].map((name) => m.getObjectByName(name)).filter(Boolean)
-            .map((bone) => ({ bone, x: bone.position.x, z: bone.position.z }));
+        inner.rotation.y = 1.4;
         m.traverse((o) => {
             if (!o.isMesh) return;
             o.material = o.material.clone();
@@ -187,11 +186,18 @@ const Game = (() => {
         const walkAction = clip ? mixer.clipAction(clip) : null;
         if (walkAction) {
             walkAction.setLoop(THREE.LoopRepeat, Infinity).setEffectiveWeight(1).setEffectiveTimeScale(0.5).play();
+            mixer.update(0);
             walkAction.paused = true; // hold the rifle-ready pose until this player starts moving
         }
         inner.add(m); g.add(inner);
+        const rootMotionBone = m.getObjectByName('pelvis') || m.getObjectByName('root');
+        let rootMotion = null;
+        if (rootMotionBone) {
+            g.updateMatrixWorld(true);
+            rootMotion = { bone: rootMotionBone, origin: inner.worldToLocal(rootMotionBone.getWorldPosition(new THREE.Vector3())) };
+        }
         const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, mixer, walkAction, rootMotionLocks, lb, name };
+        g.userData = { glb: inner, mixer, walkAction, rootMotion, lb, name };
         return g;
     }
 
@@ -217,7 +223,13 @@ const Game = (() => {
             u.walkAction.setEffectiveWeight(1);
             u.walkAction.paused = !moving;
             u.mixer.update(fdt);
-            u.rootMotionLocks?.forEach(({ bone, x, z }) => { bone.position.x = x; bone.position.z = z; });
+            if (u.rootMotion) {
+                g.updateMatrixWorld(true);
+                const current = u.glb.worldToLocal(u.rootMotion.bone.getWorldPosition(new THREE.Vector3()));
+                const offset = current.sub(u.rootMotion.origin).applyQuaternion(u.glb.quaternion);
+                u.glb.position.x = -offset.x;
+                u.glb.position.z = -offset.z;
+            }
             return;
         }
         if (u.mixer) {
@@ -495,14 +507,22 @@ const Game = (() => {
     }
 
     // ---------- управление ----------
+    const wasdByCode = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd' };
     addEventListener('keydown', (e) => {
         if (!screen.classList.contains('active') || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+        const wasd = wasdByCode[e.code];
+        if (wasd) keys[wasd] = true;
         keys[e.key.toLowerCase()] = true; keys[e.key] = true;
-        if ('wasd'.includes(e.key.toLowerCase()) || e.key.startsWith('Arrow')) e.preventDefault();
+        if (wasd || e.key.startsWith('Arrow')) e.preventDefault();
         if (!e.repeat && (e.key.toLowerCase() === 'f' || e.code === 'Space')) { e.preventDefault(); shootMonster(); }
         if (!e.repeat && e.key.toLowerCase() === 'e' && actBtn.style.display !== 'none') { e.preventDefault(); actBtn.click(); }
     });
-    addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; keys[e.key] = false; });
+    addEventListener('keyup', (e) => {
+        const wasd = wasdByCode[e.code];
+        if (wasd) keys[wasd] = false;
+        keys[e.key.toLowerCase()] = false; keys[e.key] = false;
+    });
+    addEventListener('blur', () => Object.keys(keys).forEach((key) => { keys[key] = false; }));
     document.getElementById('g-shoot').addEventListener('click', shootMonster);
     document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
         if (!pixelShaderAllowed) return;
