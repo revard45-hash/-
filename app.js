@@ -13,14 +13,12 @@ let micStream = null, micNodes = null, workletReady = null;
 let playAt = 0, playing = [];
 
 const tg = window.Telegram?.WebApp;
-const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
 if (tg) {
     tg.expand();
     tg.ready();
     // чтобы слайд вниз не сворачивал мини-приложение (iPhone)
     try { tg.disableVerticalSwipes(); } catch (_) {}
-    if (isMobile) { try { tg.requestFullscreen(); } catch(e) {} }
     tgUser = null;
 }
 

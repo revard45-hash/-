@@ -622,7 +622,6 @@ const Game = (() => {
         running = true;
         gameLoading.hidden = false;
         gameLoadingText.textContent = 'Подключаемся к миру…';
-        requestTelegramFullscreen();
         positionJoystick();
         if (cleanView) document.body.classList.add('game-clean-view');
         if (!T) makeTextures();
@@ -652,16 +651,6 @@ const Game = (() => {
         Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
     }
-    function requestTelegramFullscreen() {
-        const tg = window.Telegram?.WebApp;
-        if (!tg) return;
-        try { tg.expand?.(); } catch (_) {}
-        if (typeof tg.requestFullscreen === 'function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('8.0'))) {
-            try { tg.requestFullscreen(); } catch (error) { console.warn('Telegram fullscreen request failed:', error); }
-        }
-        try { tg.onEvent?.('viewportChanged', resize); tg.onEvent?.('fullscreenChanged', resize); } catch (_) {}
-    }
-    document.getElementById('play-btn')?.addEventListener('click', requestTelegramFullscreen, { capture: true });
     new MutationObserver(() => (screen.classList.contains('active') ? start() : leave())).observe(screen, { attributes: true, attributeFilter: ['class'] });
     return { start, leave };
 })();
