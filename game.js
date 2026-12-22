@@ -24,6 +24,8 @@ const Game = (() => {
     let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null;
     let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     const keys = {}, stick = { x: 0, z: 0 };
+    let mouseAim = false, lastFacing = 0, faceUntil = 0;
+    const fire = Vadim.fireStick(screen, (dir) => shootMonster(dir));
 
     // ---------- текстуры (рисуются на лету) ----------
     function tex(w, h, draw, rep) {
@@ -64,19 +66,7 @@ const Game = (() => {
             const loader = new THREE.GLTFLoader(); let left = 3;
             const done = () => { if (!--left) resolve(); };
             loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
-            const fighterFiles = ['fighter_walk.glb?v=3', 'fighter_walk_trimmed.glb?v=3'];
-            const loadFighter = (index = 0) => {
-                if (index >= fighterFiles.length) {
-                    console.error('Не удалось загрузить модель бойца. Положи fighter_walk.glb или fighter_walk_trimmed.glb рядом с index.html.');
-                    done();
-                    return;
-                }
-                loader.load(fighterFiles[index], (g) => { fighterGltf = g; done(); }, undefined, (error) => {
-                    console.warn(`Не загрузился ${fighterFiles[index]}, пробую запасное имя.`, error);
-                    loadFighter(index + 1);
-                });
-            };
-            loadFighter();
+            loader.load('vadim.glb?v=1', (g) => { fighterGltf = g; done(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); done(); });
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
@@ -171,33 +161,18 @@ const Game = (() => {
         return g;
     }
 
-    // Боец из fighter_walk.glb: модель игрока, SWAT-анимация и дробовик в одном GLB
+    // Боец Вадим: модель, дробовик и все анимации в vadim.glb
     function fighterModel(name) {
         const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
-        fitHeight(m, 2.6);
-        inner.rotation.y = 1.4;
+        m.scale.setScalar(2.6 / 1.8);
         m.traverse((o) => {
             if (!o.isMesh) return;
             o.material = o.material.clone();
-            if (o.material.map) { o.material.emissive = new THREE.Color(0xffffff); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.3; }   // чтобы не тонул в темноте
+            if (o.material.map) { o.material.emissive = new THREE.Color(0xffffff); o.material.emissiveMap = o.material.map; o.material.emissiveIntensity = 0.3; }
         });
-        const clip = THREE.AnimationClip.findByName(fighterGltf.animations, 'Walk_-_like_SWAT') || fighterGltf.animations[0];
-        const mixer = new THREE.AnimationMixer(m);
-        const walkAction = clip ? mixer.clipAction(clip) : null;
-        if (walkAction) {
-            walkAction.setLoop(THREE.LoopRepeat, Infinity).setEffectiveWeight(1).setEffectiveTimeScale(0.5).play();
-            mixer.update(0);
-            walkAction.paused = true; // hold the rifle-ready pose until this player starts moving
-        }
         inner.add(m); g.add(inner);
-        const rootMotionBone = m.getObjectByName('pelvis') || m.getObjectByName('root');
-        let rootMotion = null;
-        if (rootMotionBone) {
-            g.updateMatrixWorld(true);
-            rootMotion = { bone: rootMotionBone, origin: inner.worldToLocal(rootMotionBone.getWorldPosition(new THREE.Vector3())) };
-        }
         const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, mixer, walkAction, rootMotion, lb, name };
+        g.userData = { glb: inner, anim: Vadim.create(fighterGltf, m), aiming: false, lb, name };
         return g;
     }
 
@@ -219,17 +194,10 @@ const Game = (() => {
     }
     function animateHuman(g, moving, t) {
         const u = g.userData;
-        if (u.walkAction && u.mixer) {
-            u.walkAction.setEffectiveWeight(1);
-            u.walkAction.paused = !moving;
-            u.mixer.update(fdt);
-            if (u.rootMotion) {
-                g.updateMatrixWorld(true);
-                const current = u.glb.worldToLocal(u.rootMotion.bone.getWorldPosition(new THREE.Vector3()));
-                const offset = current.sub(u.rootMotion.origin).applyQuaternion(u.glb.quaternion);
-                u.glb.position.x = -offset.x;
-                u.glb.position.z = -offset.z;
-            }
+        if (u.anim) {
+            u.anim.update(fdt, moving, u.aiming);
+            // в клипе прицеливания ствол смотрит чуть левее, доворачиваем
+            u.glb.rotation.y += ((u.aiming ? -0.22 : 0) - u.glb.rotation.y) * 0.2;
             return;
         }
         if (u.mixer) {
@@ -261,14 +229,23 @@ const Game = (() => {
         const line = new THREE.Line(geometry, material); scene.add(line);
         setTimeout(() => { if (scene) scene.remove(line); geometry.dispose(); material.dispose(); }, 110);
     }
-    function shootMonster() {
+    // куда смотрит персонаж при стрельбе: по джойстику атаки или туда же, куда камера
+    function aimFacing(dir) {
+        if (!dir) return cameraYaw + Math.PI;
+        return Math.atan2(dir.x * Math.cos(cameraYaw) + dir.z * Math.sin(cameraYaw), -dir.x * Math.sin(cameraYaw) + dir.z * Math.cos(cameraYaw));
+    }
+    function shootMonster(dir) {
         const now = performance.now();
-        if (!running || !monster || !monster.visible || now - lastShot < 650) return;
+        if (!running || !mine || now - lastShot < 650) return;
         lastShot = now;
-        obj.ry = cameraYaw;
-        if (mine) mine.rotation.y = obj.ry;
+        obj.ry = aimFacing(dir);
+        mine.rotation.y = obj.ry;
+        mine.userData.anim?.shoot();
+        lastFacing = obj.ry; faceUntil = now + 1200;
+        if (!monster || !monster.visible) return;
         socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry });
-        socket.emit('world:shoot', { yaw: cameraYaw }, (result) => {
+        // сервер получает yaw в прежнем формате (как угол камеры)
+        socket.emit('world:shoot', { yaw: obj.ry - Math.PI }, (result) => {
             if (result?.dead) showToast('Бобожир пока повержен.');
         });
     }
@@ -279,6 +256,7 @@ const Game = (() => {
             ? new THREE.Vector3(d.monsterX, 1.9, d.monsterZ)
             : start.clone().add(new THREE.Vector3(Math.sin(d.yaw), 0, Math.cos(d.yaw)).multiplyScalar(22));
         shotTracer(start, end, !!d.hit);
+        if (d.shooter !== tgUser?.id) others.get(d.shooter)?.m.userData.anim?.shoot();
         if (d.shooter !== tgUser?.id) return;
         if (!d.hit) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
         else if (d.killed) showToast('Бобожир повержен! Он вернётся через 5 секунд.');
@@ -455,6 +433,10 @@ const Game = (() => {
             obj.x = Math.max(-world.size, Math.min(world.size, obj.x + moveX * k)); obj.z = Math.max(-world.size, Math.min(world.size, obj.z + moveZ * k));
             obj.ry = Math.atan2(moveX, moveZ);
         }
+        const aiming = fire.aiming || mouseAim;
+        if (aiming) { obj.ry = aimFacing(fire.aiming ? fire : null); lastFacing = obj.ry; }
+        else if (now < faceUntil) obj.ry = lastFacing;
+        mine.userData.aiming = aiming;
         mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
         setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
         if (now - sent > 100) { sent = now; socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry }); }
@@ -493,7 +475,7 @@ const Game = (() => {
         digBar.style.display = digEnd ? 'block' : 'none';
         if (digEnd) digBar.firstElementChild.style.width = `${Math.min(100, 100 - (digEnd - Date.now()) / 60)}%`;
         const md = Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z);
-        hint.textContent = !monster.visible ? 'БОБОЖИР ПОВЕРЖЕН — скоро вернётся.' : md < 10 ? 'БОБОЖИР РЯДОМ! Поверни камеру к нему и нажми «СТРЕЛЯТЬ».' : 'Собирай грибы, копай могилы. Деньги попадут в банк только через банкомат.';
+        hint.textContent = !monster.visible ? 'БОБОЖИР ПОВЕРЖЕН — скоро вернётся.' : md < 10 ? 'БОБОЖИР РЯДОМ! Поверни камеру к нему и стреляй.' : 'Собирай грибы, копай могилы. Деньги попадут в банк только через банкомат.';
         // камера и фонарь
         const shake = cleanView ? 0 : (md < 9 ? (9 - md) * 0.02 : 0);
         const orbitX = Math.sin(cameraYaw) * cameraDistance, orbitZ = Math.cos(cameraYaw) * cameraDistance;
@@ -522,8 +504,9 @@ const Game = (() => {
         if (wasd) keys[wasd] = false;
         keys[e.key.toLowerCase()] = false; keys[e.key] = false;
     });
+    addEventListener('blur', () => { mouseAim = false; });
     addEventListener('blur', () => Object.keys(keys).forEach((key) => { keys[key] = false; }));
-    document.getElementById('g-shoot').addEventListener('click', shootMonster);
+    document.getElementById('g-shoot').addEventListener('click', () => shootMonster());
     document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
         if (!pixelShaderAllowed) return;
         pixelShaderOn = false;
@@ -571,7 +554,8 @@ const Game = (() => {
         return points.length < 2 ? 0 : Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
     };
     canvas.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+        if (e.pointerType === 'mouse') mouseAim = !!(e.buttons & 2);
         e.preventDefault();
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         canvas.setPointerCapture(e.pointerId);
@@ -595,6 +579,10 @@ const Game = (() => {
     canvas.addEventListener('pointermove', (e) => {
         const point = activePointers.get(e.pointerId);
         if (!point) return;
+        if (e.pointerType === 'mouse') {
+            mouseAim = !!(e.buttons & 2);
+            if (e.button === 0 && (e.buttons & 1) && mouseAim) shootMonster();   // ЛКМ при зажатой ПКМ
+        }
         point.x = e.clientX; point.y = e.clientY;
         if (activePointers.size >= 2) {
             const distance = pointerDistance();
@@ -612,6 +600,10 @@ const Game = (() => {
         cameraDrag.x = e.clientX; cameraDrag.y = e.clientY;
     });
     const endPointerGesture = (e) => {
+        if (e.pointerType === 'mouse') {
+            if (e.type === 'pointerup' && e.button === 0 && cameraDrag && !cameraDrag.moved) shootMonster();   // клик без протаскивания
+            mouseAim = false;
+        }
         activePointers.delete(e.pointerId);
         if (cameraDrag?.id === e.pointerId) cameraDrag = null;
         if (jid === e.pointerId) stopStick();
@@ -655,7 +647,7 @@ const Game = (() => {
         gameLoading.hidden = true;
         document.body.classList.remove('game-clean-view');
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
-        socket.emit('world:leave'); stopStick();
+        socket.emit('world:leave'); stopStick(); fire.reset(); mouseAim = false;
         activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
         Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
