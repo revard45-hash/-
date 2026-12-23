@@ -557,16 +557,9 @@ const Game = (() => {
         if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
         if (e.pointerType === 'mouse') mouseAim = !!(e.buttons & 2);
         e.preventDefault();
-        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         canvas.setPointerCapture(e.pointerId);
-        if (activePointers.size >= 2) {
-            cameraDrag = null;
-            stopStick();
-            pinchStartDistance = pointerDistance();
-            pinchStartCameraDistance = cameraDistance;
-            return;
-        }
-        if (coarsePointer && e.pointerType === 'touch') {
+        // палец на джойстике ходьбы не участвует в управлении камерой
+        if (coarsePointer && e.pointerType === 'touch' && jid === null) {
             const center = getJoyCenter();
             if (Math.hypot(e.clientX - center.x, e.clientY - center.y) <= 92) {
                 jid = e.pointerId;
@@ -574,9 +567,17 @@ const Game = (() => {
                 return;
             }
         }
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (activePointers.size >= 2) {
+            cameraDrag = null;
+            pinchStartDistance = pointerDistance();
+            pinchStartCameraDistance = cameraDistance;
+            return;
+        }
         cameraDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
     });
     canvas.addEventListener('pointermove', (e) => {
+        if (jid === e.pointerId) { setStick(e); return; }
         const point = activePointers.get(e.pointerId);
         if (!point) return;
         if (e.pointerType === 'mouse') {
@@ -589,7 +590,6 @@ const Game = (() => {
             if (pinchStartDistance > 0 && distance > 0) cameraDistance = clampCameraDistance(pinchStartCameraDistance * pinchStartDistance / distance);
             return;
         }
-        if (jid === e.pointerId) { setStick(e); return; }
         if (!cameraDrag || cameraDrag.id !== e.pointerId) return;
         const dx = e.clientX - cameraDrag.x, dy = e.clientY - cameraDrag.y;
         if (Math.abs(dx) + Math.abs(dy) > 3) cameraDrag.moved = true;
@@ -600,13 +600,13 @@ const Game = (() => {
         cameraDrag.x = e.clientX; cameraDrag.y = e.clientY;
     });
     const endPointerGesture = (e) => {
+        if (jid === e.pointerId) { stopStick(); return; }
         if (e.pointerType === 'mouse') {
             if (e.type === 'pointerup' && e.button === 0 && cameraDrag && !cameraDrag.moved) shootMonster();   // клик без протаскивания
             mouseAim = false;
         }
         activePointers.delete(e.pointerId);
         if (cameraDrag?.id === e.pointerId) cameraDrag = null;
-        if (jid === e.pointerId) stopStick();
         if (activePointers.size < 2) pinchStartDistance = 0;
     };
     canvas.addEventListener('pointerup', endPointerGesture); canvas.addEventListener('pointercancel', endPointerGesture);
