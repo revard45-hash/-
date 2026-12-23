@@ -218,7 +218,7 @@ const Vadim = (() => {
                 const p = (mix((id) => uv.getY(id)) * 512 + mix((id) => uv.getX(id))) * 4;
                 c = [data[p] / 255, data[p + 1] / 255, data[p + 2] / 255];
             }
-            col.set(c.map((x) => x * 0.15), i * 3);   // песок темнее, под ночное освещение
+            col.set(c, i * 3);   // песок темнее, под ночное освещение
         }
         return { pos, col };
     }
@@ -231,8 +231,19 @@ const Vadim = (() => {
         return cloud;
     }
     const drop = (scene, cloud) => { scene.remove(cloud); cloud.geometry.dispose(); cloud.material.dispose(); };
+    const LIT = 0.55, DARK = 0.15;   // яркость крупинок: как у модели -> тёмный песок
+    const smooth = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+    function fade(root, v) {   // прозрачность всей модели
+        root.traverse((o) => {
+            if (!o.isMesh) return;
+            [].concat(o.material).forEach((m) => {
+                if (m.transparent !== v < 1) { m.transparent = v < 1; m.needsUpdate = true; }
+                m.opacity = v;
+            });
+        });
+    }
     // уход: песок осыпается и проваливается под землю
-    function crumble(scene, root) {
+    function crumble(scene, root, remove) {
         const data = sample(root, 12000);
         if (!data) return;
         const { pos, col } = data, n = pos.length / 3, floor = root.position.y;
@@ -241,18 +252,31 @@ const Vadim = (() => {
             wait[i] = Math.max(0, pos[i * 3 + 1] - floor) / 2.8 * 0.8 + Math.random() * 0.2;
             vel[i * 3] = (Math.random() - 0.5) * 0.6; vel[i * 3 + 2] = (Math.random() - 0.5) * 0.6;
         }
+        const base = col.slice();
+        for (let i = 0; i < n * 3; i++) col[i] = base[i] * LIT;
         const cloud = cloudFrom(scene, pos, col), start = performance.now();
+        cloud.material.transparent = true; cloud.material.opacity = 0;
+        let gone = false;
         let last = start;
         const tick = (now) => {
             const t = (now - start) / 1000, dt = Math.min(0.033, Math.max(0, (now - last) / 1000));
             last = now;
             for (let i = 0; i < n; i++) {
                 const k = i * 3;
+                const f = LIT + (DARK - LIT) * smooth((t - wait[i] * 0.6) / 0.7);
+                col[k] = base[k] * f; col[k + 1] = base[k + 1] * f; col[k + 2] = base[k + 2] * f;
                 if (t < wait[i] || pos[k + 1] < floor - 2) continue;
                 vel[k + 1] -= 7 * dt;
                 pos[k] += vel[k] * dt; pos[k + 1] += vel[k + 1] * dt; pos[k + 2] += vel[k + 2] * dt;
             }
             cloud.geometry.attributes.position.needsUpdate = true;
+            cloud.geometry.attributes.color.needsUpdate = true;
+            // модель растворяется, пока проступают крупинки
+            cloud.material.opacity = smooth(t / 0.25);
+            if (!gone) {
+                fade(root, 1 - smooth(t / 0.45));
+                if (t >= 0.45) { gone = true; if (remove) scene.remove(root); else root.visible = false; fade(root, 1); }
+            }
             if (t < 2.3) requestAnimationFrame(tick); else drop(scene, cloud);
         };
         requestAnimationFrame(tick);
@@ -269,16 +293,24 @@ const Vadim = (() => {
         }
         pos.set(from);
         root.visible = false;
-        const cloud = cloudFrom(scene, pos, data.col), start = performance.now();
+        const base = data.col.slice(), col = data.col;
+        for (let i = 0; i < n * 3; i++) col[i] = base[i] * DARK;
+        const cloud = cloudFrom(scene, pos, col), start = performance.now();
+        cloud.material.transparent = true;
         const tick = (now) => {
             const t = (now - start) / 1000;
             for (let i = 0; i < n * 3; i++) {
                 const p = Math.min(1, Math.max(0, (t - wait[(i / 3) | 0]) / 0.8));
                 pos[i] = from[i] + (end[i] - from[i]) * (1 - (1 - p) * (1 - p));
+                col[i] = base[i] * (DARK + (LIT - DARK) * smooth((p - 0.4) / 0.6));
             }
             cloud.geometry.attributes.position.needsUpdate = true;
+            cloud.geometry.attributes.color.needsUpdate = true;
             cloud.position.copy(root.position).sub(origin);   // если игрок уже идёт
-            if (t < 2) requestAnimationFrame(tick); else { root.visible = true; drop(scene, cloud); }
+            const show = smooth((t - 1.6) / 0.5);
+            if (show > 0) { root.visible = true; fade(root, show); }
+            cloud.material.opacity = 1 - smooth((t - 1.8) / 0.4);
+            if (t < 2.2) requestAnimationFrame(tick); else { root.visible = true; fade(root, 1); drop(scene, cloud); }
         };
         requestAnimationFrame(tick);
     }
