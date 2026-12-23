@@ -169,7 +169,8 @@
     <div id="toast" class="toast"></div>
     <script src="clock.js?v=2"></script>
     <script src="music.js?v=1"></script>
-    <script src="app.js?v=30"></script>
+    <!-- app.js всегда свежий: в нём адрес сервера, который меняется -->
+    <script>document.write('<script src="app.js?v=' + Date.now() + '"><\/script>');</script>
     <script src="fullscreen.js?v=5"></script>
     <script src="three.min.js?v=2"></script>
     <script src="GLTFLoader.js?v=1"></script>
