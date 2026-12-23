@@ -218,7 +218,7 @@ const Vadim = (() => {
                 const p = (mix((id) => uv.getY(id)) * 512 + mix((id) => uv.getX(id))) * 4;
                 c = [data[p] / 255, data[p + 1] / 255, data[p + 2] / 255];
             }
-            col.set(c.map((x) => x * 0.5), i * 3);   // песок темнее, под ночное освещение
+            col.set(c.map((x) => x * 0.28), i * 3);   // песок темнее, под ночное освещение
         }
         return { pos, col };
     }
