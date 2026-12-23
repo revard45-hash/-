@@ -152,6 +152,9 @@ function connectSocket() {
         });
     });
 
+    // без этого внутри Telegram при недоступном сервере остаётся просто пустой список
+    socket.on('connect_error', () => showLoginGate('Нет соединения с сервером. Пробую снова…'));
+
     socket.on('disconnect', () => {
         socket.authenticated = false;
         if (currentCall) { showToast('Связь потеряна'); goToList(); }
