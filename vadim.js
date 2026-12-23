@@ -14,10 +14,15 @@ const Vadim = (() => {
         let spine = null, hipsBone = null;
         root.traverse((o) => { if (/Spine$/.test(o.name)) spine = o; if (/Hips$/.test(o.name)) hipsBone = o; if (o.isMesh) o.frustumCulled = false; });
         const cur = {};
+        // цевьё слито с ружьём: отделяем его треугольники в свой меш, чтобы передёргивать
+        let gun = null;
+        root.traverse((o) => { if (o.isMesh && !o.isSkinnedMesh) gun = o; });
+        const forend = gun && splitForend(gun);
         const find = (re) => { let b = null; root.traverse((o) => { if (re.test(o.name)) b = o; }); return b; };
         const feet = ['Left', 'Right'].map((side) => ({ up: find(new RegExp(side + 'UpLeg$')), low: find(new RegExp(side + 'Leg$')), foot: find(new RegExp(side + 'Foot$')), plant: null, step: 1 }));
         // кости, которые правим поверх анимации: перед каждым кадром возвращаем им значения клипа
-        const touched = [spine, hipsBone, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
+        const armR = find(/RightArm$/), left = { up: find(/LeftArm$/), low: find(/LeftForeArm$/), foot: find(/LeftHand$/) };
+        const touched = [spine, hipsBone, armR, left.up, left.low, left.foot, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
         const turnBone = (bone, delta) => {   // повернуть кость в мировых координатах
             const world = bone.getWorldQuaternion(new THREE.Quaternion()).premultiply(delta);
             bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
@@ -91,6 +96,32 @@ const Vadim = (() => {
             turnBone(hipsBone, new THREE.Quaternion().setFromAxisAngle(UP, legsYaw));
             turnBone(spine, new THREE.Quaternion().setFromAxisAngle(UP, -legsYaw));
         }
+        // отдача и перезарядка: вскинуть ружьё, отвести цевьё левой рукой назад и вернуть
+        let since = 9;
+        const ramp = (t, a, b) => { const x = Math.min(1, Math.max(0, (t - a) / (b - a))); return x * x * (3 - 2 * x); };
+        function reload(dt) {
+            since += dt;
+            if (forend) forend.position.z = 0;
+            if (since > 1.15) return;
+            const kick = ramp(since, 0, 0.05) * (1 - ramp(since, 0.08, 0.38));
+            const raise = ramp(since, 0.28, 0.48) * (1 - ramp(since, 0.88, 1.12));
+            const pump = ramp(since, 0.5, 0.62) * (1 - ramp(since, 0.68, 0.82));
+            root.updateWorldMatrix(true, true);
+            const yaw = bodyYaw(), side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), ahead = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+            const q = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle);
+            // где левая кисть держится за ружьё, пока его не сдвинули
+            const grip = gun && gun.worldToLocal(at(left.foot)), rot = left.foot.getWorldQuaternion(new THREE.Quaternion());
+            const before = gun && gun.getWorldQuaternion(new THREE.Quaternion());
+            turnBone(spine, q(side, -0.22 * kick));
+            turnBone(armR, q(side, -0.42 * kick - 0.5 * raise));   // ствол вверх
+            turnBone(armR, q(ahead, -0.18 * raise));
+            if (!gun) return;
+            if (forend) forend.position.z = -0.075 * pump;
+            root.updateWorldMatrix(true, true);
+            rot.premultiply(gun.getWorldQuaternion(new THREE.Quaternion()).multiply(before.invert()));
+            grip.z -= 0.075 * pump;
+            legIK(left, gun.localToWorld(grip), rot);
+        }
         const play = (slot, action, once) => {
             if (cur[slot] === action) return;
             action.reset().setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity).fadeIn(0.15).play();
@@ -120,9 +151,10 @@ const Vadim = (() => {
             if (aim && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
             twist();
             plantFeet(dt, !moving && !stop);
+            reload(dt);
         }
         function shoot() {
-            shot = 0.7; hold = 1.2; stop = 0;
+            shot = 0.7; hold = 1.7; stop = 0; since = 0;
             if (cur.top === top.Shot_Recoil) cur.top.reset().play();
         }
         update(0, false, false);
@@ -169,6 +201,30 @@ const Vadim = (() => {
         el.addEventListener('pointercancel', reset);
         state.reset = reset;
         return state;
+    }
+    const splits = new WeakMap();
+    function splitForend(gun) {
+        const source = gun.geometry, index = source.index;
+        if (!index) return null;
+        if (!splits.has(source)) {
+            const p = source.attributes.position, body = [], grip = [];
+            for (let i = 0; i < index.count; i += 3) {
+                const ids = [index.getX(i), index.getX(i + 1), index.getX(i + 2)];
+                const y = (p.getY(ids[0]) + p.getY(ids[1]) + p.getY(ids[2])) / 3, z = (p.getZ(ids[0]) + p.getZ(ids[1]) + p.getZ(ids[2])) / 3;
+                (z > 0.262 && z < 0.456 && y > 0.026 && y < 0.074 ? grip : body).push(...ids);
+            }
+            const part = (list) => { const g = new THREE.BufferGeometry(); Object.entries(source.attributes).forEach(([n, a]) => g.setAttribute(n, a)); g.setIndex(list); return g; };
+            splits.set(source, [part(body), part(grip)]);
+        }
+        const [body, grip] = splits.get(source);
+        gun.geometry = body;
+        const forend = new THREE.Mesh(grip, gun.material);
+        // трубка магазина, чтобы под отведённым цевьём не было дыры
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.22, 10), new THREE.MeshLambertMaterial({ color: 0x151515 }));
+        tube.rotation.x = Math.PI / 2; tube.position.set(0, 0.056, 0.36);
+        forend.frustumCulled = tube.frustumCulled = false;
+        gun.add(forend, tube);
+        return forend;
     }
     // точки по поверхности модели с цветами её текстур
     function sample(root, GRAINS) {
