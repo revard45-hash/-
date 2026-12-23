@@ -240,7 +240,7 @@ const Game = (() => {
     }
     function shootMonster(dir) {
         const now = performance.now();
-        if (!running || !mine || now - lastShot < 720) return;   // чуть больше серверных 650 мс
+        if (!running || !mine || now - lastShot < 1150) return;   // пока идёт перезарядка
         lastShot = now;
         obj.ry = aimFacing(dir);
         // помощь прицеливания: если Бобожир почти на линии огня, доворачиваем на него
