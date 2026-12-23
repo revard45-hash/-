@@ -505,9 +505,9 @@ const Game = (() => {
         if (intro) {
             if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
             // камера висит над персонажем и опускается к нему без поворота; темнота — тот же туман игры
-            const x = Math.min(1, Math.max(0, (now - intro) / 1200)), e = x * x * (3 - 2 * x);
-            // старт высоко и далеко; за 1.2 с камера подлетает на 85% ближе, до обычного места
-            const far = Math.min(60, cameraDistance / 0.15), dist = far + (cameraDistance - far) * e;
+            const x = Math.min(1, Math.max(0, (now - intro) / 500)), e = x * x * (3 - 2 * x);
+            // старт высоко и далеко; за 0.5 с камера подлетает вплотную
+            const far = 60, dist = far + (cameraDistance - far) * e;
             camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 55 + (cameraHeight - 55) * e, obj.z + Math.cos(cameraYaw) * dist);
             camera.lookAt(obj.x, e, obj.z);
             if (x >= 1) intro = 0;
@@ -669,7 +669,7 @@ const Game = (() => {
                 if (!world) build(init); else resize();
                 Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
                 socket.emit('world:sync');
-                last = performance.now(); intro = last; clock = null; raf = requestAnimationFrame(frame);
+                last = performance.now(); intro = last; cameraDistance = 5;   /* максимальное приближение */ clock = null; raf = requestAnimationFrame(frame);
                 gameLoading.hidden = true;
             }).catch((error) => {
                 console.error('Ошибка загрузки игры:', error);
