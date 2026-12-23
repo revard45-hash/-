@@ -9,6 +9,20 @@
     <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
+    <div id="boot"><i></i><p>Загрузка…</p><button type="button" onclick="bootDone()" hidden>Открыть без ожидания</button></div>
+    <style>
+        html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+        #skin-btn { display: none; }
+        #boot { position: fixed; inset: 0; z-index: 99999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: #000; color: #fff; font: 18px sans-serif; }
+        #boot i { width: 46px; height: 46px; border-radius: 50%; border: 5px solid #444; border-top-color: #f80; animation: spin .8s linear infinite; }
+        @keyframes spin { to { transform: rotate(1turn); } }
+    </style>
+    <script>
+        // экран загрузки висит, пока не придут контакты
+        window.bootDone = () => document.getElementById('boot')?.remove();
+        setTimeout(() => { const b = document.querySelector('#boot button'); if (b) b.hidden = false; }, 15000);
+        fetch('vadim.glb?v=1').catch(() => {});   // модель игры заранее кладём в кэш
+    </script>
 
     <div id="login-gate" class="login-gate visible" role="dialog" aria-modal="true" aria-labelledby="login-title">
         <div class="login-card">
@@ -176,7 +190,16 @@
     <script src="GLTFLoader.js?v=1"></script>
     <script src="SkeletonUtils.js?v=1"></script>
     <script src="sections.js?v=7"></script>
-    <script src="vadim.js?v=5"></script>
-    <script src="game.js?v=21"></script>
+    <script src="vadim.js?v=6"></script>
+    <script src="game.js?v=22"></script>
+    <script>
+        (() => {
+            const game = document.getElementById('screen-game'), fit = () => window.dispatchEvent(new Event('resize'));
+            if (window.ResizeObserver) new ResizeObserver(fit).observe(game);
+            const later = () => [100, 350, 800].forEach((ms) => setTimeout(fit, ms));
+            window.addEventListener('orientationchange', later);
+            window.Telegram?.WebApp?.onEvent?.('viewportChanged', later);
+        })();
+    </script>
 </body>
 </html>
