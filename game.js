@@ -22,7 +22,7 @@ const Game = (() => {
     let cameraYaw = 0, cameraPitch = 0.75, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
     const activePointers = new Map();
     let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null;
-    let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
+    let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = true, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     const keys = {}, stick = { x: 0, z: 0 };
     let mouseAim = false, lastFacing = 0, faceUntil = 0;
     const fire = Vadim.fireStick(screen, (dir) => shootMonster(dir));
@@ -388,7 +388,7 @@ const Game = (() => {
     }
     function resize() {
         if (!renderer) return;
-        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = cleanView ? 1 : 0.6;
+        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = 0.62;   // лёгкая пиксельность
         const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
         renderer.setSize(rw, rh, false); camera.aspect = w / h; camera.updateProjectionMatrix();
         if (pixelShaderTarget) { pixelShaderTarget.setSize(rw, rh); pixelShaderMaterial.uniforms.uResolution.value.set(rw, rh); }
@@ -503,17 +503,13 @@ const Game = (() => {
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
         if (intro) {
-            const t = (now - intro) / 1000, ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
-            // три ступени с паузами: 70 -> 36 -> 17 -> обычная камера
-            const a = ease((t - 0.5) / 0.3), b = ease((t - 1.3) / 0.3), d = ease((t - 2.1) / 0.8);
-            const high = 70 - 34 * a - 19 * b;
-            camera.position.set(obj.x + orbitX * (0.02 + 0.98 * d), high + (cameraHeight - high) * d, obj.z + orbitZ * (0.02 + 0.98 * d));
-            camera.lookAt(obj.x, d, obj.z);
-            if (scene.fog) {   // сверху туман всё бы скрыл
-                const f = scene.fog, o = f.userData0 || (f.userData0 = { near: f.near, far: f.far, density: f.density }), k = (1 - d) * 200;
-                if (f.isFogExp2) f.density = o.density * d; else { f.near = o.near + k; f.far = o.far + k; }
-            }
-            if (t >= 2.9) intro = 0;
+            if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
+            // камера висит над персонажем и, поворачиваясь, опускается к нему; темнота — тот же туман игры
+            const x = Math.min(1, Math.max(0, (now - intro - 300) / 2800)), e = x * x * (3 - 2 * x);
+            const yaw = cameraYaw + Math.PI * (1 - e), dist = 0.6 + (cameraDistance - 0.6) * e;
+            camera.position.set(obj.x + Math.sin(yaw) * dist, 36 + (cameraHeight - 36) * e, obj.z + Math.cos(yaw) * dist);
+            camera.lookAt(obj.x, e, obj.z);
+            if (x >= 1) intro = 0;
         }
         torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = cleanView ? 1.0 : 1.0 + Math.random() * 0.25;
         renderGame(now);
