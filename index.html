@@ -19,6 +19,10 @@
             <p id="login-status" role="status" aria-live="polite">Подключаемся к серверу…</p>
         </div>
     </div>
+    <script>
+        // внутри Telegram вход происходит сам, окно покажется только если сервер его не подтвердит
+        if (window.Telegram?.WebApp?.initData) document.getElementById('login-gate').classList.remove('visible');
+    </script>
 
     <!-- ============ ЭКРАН 1: СПИСОК ПОЛЬЗОВАТЕЛЕЙ ============ -->
     <div id="screen-list" class="screen active">
