@@ -11,7 +11,16 @@
     const style = document.createElement('style');
     style.textContent = `#hud{${top(10)}}#g-hint{${top(48)}}#g-exit{${top(56)}}#g-shader-toggle{${top(82)}}#g-full{position:absolute;right:10px;${top(108)};width:44px;height:44px;font-size:22px;background:#200;color:#fff;border:3px outset #888;z-index:6}`;
     document.head.append(style);
-    if (!mobileTelegram) return; // Не включаем полноэкранный режим на ПК и в обычном браузере.
+    if (!mobileTelegram) {
+        // на ПК ссылка с mode=fullscreen тоже разворачивает окно, поэтому сразу выходим
+        if (tg?.initData && tg.exitFullscreen) {
+            const leave = () => { if (tg.isFullscreen) tg.exitFullscreen(); };
+            tg.onEvent?.('fullscreenChanged', leave);
+            leave();
+            setTimeout(leave, 500);
+        }
+        return;
+    }
     try { tg.ready?.(); tg.expand?.(); } catch (_) {}
     if (!tgOk) return; // Старый мобильный Telegram разворачиваем на максимальную высоту через expand().
 
