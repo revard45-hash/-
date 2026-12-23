@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://alumni-fossil-medal-retain.trycloudflare.com';
+const SERVER_URL = 'wss://needed-legislature-graph-acceptable.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
