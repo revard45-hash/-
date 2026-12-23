@@ -17,7 +17,7 @@ const Game = (() => {
     const gameLoadingText = gameLoading.querySelector('#g-loading-text');
     let T, renderer, scene, camera, torch, world, mine, running = false, raf = 0;
     let obj = {}, others = new Map(), mushrooms = new Map(), picked = new Set(), graveMeshes = [], monster;
-    let fighterGltf = null, fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
+    let intro = 0, clock = null, fighterGltf = null, fighterImg = null, robot = null, fox = null, foxes = [], fdt = 0.016;
     let state = null, info = { pocket: 0, balance: 0 }, digEnd = 0, last = 0, sent = 0, walk = 0;
     let cameraYaw = 0, cameraPitch = 0.75, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
     const activePointers = new Map();
@@ -63,9 +63,8 @@ const Game = (() => {
     function loadGltf() {
         return new Promise((resolve) => {
             if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
-            const loader = new THREE.GLTFLoader(); let left = 3;
+            const loader = new THREE.GLTFLoader(); let left = 2;
             const done = () => { if (!--left) resolve(); };
-            loader.load('RobotExpressive.glb', (g) => { robot = g; done(); }, undefined, done);
             loader.load('vadim.glb?v=1', (g) => { fighterGltf = g; done(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); done(); });
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
@@ -177,7 +176,7 @@ const Game = (() => {
     }
 
     function human(hue, name, look) {
-        if (look === 1 && fighterGltf) return fighterModel(name);
+        if (fighterGltf) return fighterModel(name);
         if (look === 1 && fighterImg) return fighterHuman(name);
         if (robot) return robotHuman(hue, name);
         const g = new THREE.Group(), cloth = mat(T.cloth(hue)), skin = mat(T.skin);
@@ -396,15 +395,23 @@ const Game = (() => {
     }
 
     // ---------- сеть ----------
+    const joined = new Set();   // кто только что вошёл: им проигрываем появление из песка
+    function onJoined(d) { const o = others.get(d.id); if (o) o.spawn = true; else joined.add(d.id); }
     function onState(s) {
         state = s;
+        // время сервера в местных часах: убирает дрожание от неровной доставки пакетов
+        const arrived = performance.now(), lag = arrived - (s.t ?? arrived);
+        clock = clock === null || Math.abs(lag - clock) > 1500 ? lag : Math.min(lag, clock + 2);
+        const stamp = s.t ? s.t + clock : arrived;
         const seen = new Set();
         for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim] of s.p) {
             seen.add(id);
             if (id === tgUser?.id) continue;
             let o = others.get(id);
-            if (!o) { o = { m: human(hue, name, skin), x, z }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
-            Object.assign(o, { tx: x, tz: z, try: ry, dig, pocket, name });
+            if (!o) { o = { m: human(hue, name, skin), buf: [], spawn: joined.delete(id) }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
+            o.buf.push({ t: stamp, x, z });
+            if (o.buf.length > 30) o.buf.shift();
+            Object.assign(o, { try: ry, dig, pocket, name });
             o.m.userData.aiming = !!aim;
         }
         for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m); scene.remove(o.m); others.delete(id); }
@@ -426,7 +433,7 @@ const Game = (() => {
         if (m.msg) showToast(m.msg);
         hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
     }
-    const handlers = { 'world:state': onState, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
+    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
         'world:dig': (d) => { digEnd = Date.now() + d.ms; },
         'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
 
@@ -450,11 +457,11 @@ const Game = (() => {
         mine.userData.aiming = aiming;
         mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
         setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
-        if (now - sent > 100) { sent = now; socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: mine.userData.aiming || now < faceUntil ? 1 : 0 }); }
+        if (now - sent > 60) { sent = now; socket.volatile.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: mine.userData.aiming || now < faceUntil ? 1 : 0 }); }
         for (const o of others.values()) {
-            o.m.position.x += (o.tx - o.m.position.x) * 0.25; o.m.position.z += (o.tz - o.m.position.z) * 0.25;
-            const mv = Math.hypot(o.tx - o.m.position.x, o.tz - o.m.position.z) > 0.05;
+            const mv = Vadim.follow(o, now, dt);
             o.m.rotation.y = o.try; animateHuman(o.m, mv, walk);
+            if (o.spawn) { o.spawn = false; Vadim.assemble(scene, o.m); }
             setLabel(o.m.userData.lb, `${o.name}${o.pocket ? ' · ' + o.pocket : ''}`);
         }
         if (monster.userData.t) {
@@ -495,6 +502,19 @@ const Game = (() => {
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
+        if (intro) {
+            const t = (now - intro) / 1000, ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+            // три ступени с паузами: 70 -> 36 -> 17 -> обычная камера
+            const a = ease((t - 0.5) / 0.3), b = ease((t - 1.3) / 0.3), d = ease((t - 2.1) / 0.8);
+            const high = 70 - 34 * a - 19 * b;
+            camera.position.set(obj.x + orbitX * (0.02 + 0.98 * d), high + (cameraHeight - high) * d, obj.z + orbitZ * (0.02 + 0.98 * d));
+            camera.lookAt(obj.x, d, obj.z);
+            if (scene.fog) {   // сверху туман всё бы скрыл
+                const f = scene.fog, o = f.userData0 || (f.userData0 = { near: f.near, far: f.far, density: f.density }), k = (1 - d) * 200;
+                if (f.isFogExp2) f.density = o.density * d; else { f.near = o.near + k; f.far = o.far + k; }
+            }
+            if (t >= 2.9) intro = 0;
+        }
         torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = cleanView ? 1.0 : 1.0 + Math.random() * 0.25;
         renderGame(now);
     }
@@ -634,7 +654,7 @@ const Game = (() => {
         exiting = true;
         Vadim.crumble(scene, mine); mine.visible = false;
         socket.emit('world:leave');   // остальные видят рассыпание сразу
-        setTimeout(() => { mine.visible = true; out(); }, 3500);
+        setTimeout(() => { mine.visible = true; out(); }, 2300);
     };
 
     function start() {
@@ -652,7 +672,7 @@ const Game = (() => {
                 if (!world) build(init); else resize();
                 Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
                 socket.emit('world:sync');
-                last = performance.now(); raf = requestAnimationFrame(frame);
+                last = performance.now(); intro = last; clock = null; raf = requestAnimationFrame(frame);
                 gameLoading.hidden = true;
             }).catch((error) => {
                 console.error('Ошибка загрузки игры:', error);
