@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://stage-podcasts-rca-interracial.trycloudflare.com';
+const SERVER_URL = 'wss://alumni-fossil-medal-retain.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
@@ -189,6 +189,7 @@ const loginLink = document.getElementById('browser-login-link');
 let loginPoll = null;
 
 function showLoginGate(message) {
+    window.bootDone?.();
     if (loginGate) loginGate.classList.add('visible');
     if (loginStatus && message) loginStatus.textContent = message;
 }
@@ -199,6 +200,7 @@ function completeLogin(res) {
     allUsers = res.users || [];
     renderUsers(allUsers);
     loginGate?.classList.remove('visible');
+    window.bootDone?.();
     if (res.session) localStorage.setItem('bobozhir.browserSession', res.session);
     sessionStorage.removeItem('bobozhir.pendingAuthCode');
     if (loginPoll) { clearInterval(loginPoll); loginPoll = null; }
