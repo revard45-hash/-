@@ -414,7 +414,7 @@ const Game = (() => {
             Object.assign(o, { try: ry, dig, pocket, name });
             o.m.userData.aiming = !!aim;
         }
-        for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m); scene.remove(o.m); others.delete(id); }
+        for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m, true); others.delete(id); }
         const ids = new Set(s.u.map((u) => u[0]));
         for (const [id, m] of mushrooms) if (!ids.has(id)) { scene.remove(m); mushrooms.delete(id); picked.delete(id); }
         for (const [id, x, z] of s.u) if (!mushrooms.has(id)) { const m = mushroomMesh(); m.position.set(x, 0, z); scene.add(m); mushrooms.set(id, m); }
@@ -505,9 +505,10 @@ const Game = (() => {
         if (intro) {
             if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
             // камера висит над персонажем и опускается к нему без поворота; темнота — тот же туман игры
-            const x = Math.min(1, Math.max(0, (now - intro - 150) / 1400)), e = x * x * (3 - 2 * x);
-            const yaw = cameraYaw, dist = 0.6 + (cameraDistance - 0.6) * e;
-            camera.position.set(obj.x + Math.sin(yaw) * dist, 36 + (cameraHeight - 36) * e, obj.z + Math.cos(yaw) * dist);
+            const x = Math.min(1, Math.max(0, (now - intro) / 1200)), e = x * x * (3 - 2 * x);
+            // старт высоко и далеко; за 1.2 с камера подлетает на 85% ближе, до обычного места
+            const far = Math.min(60, cameraDistance / 0.15), dist = far + (cameraDistance - far) * e;
+            camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 55 + (cameraHeight - 55) * e, obj.z + Math.cos(cameraYaw) * dist);
             camera.lookAt(obj.x, e, obj.z);
             if (x >= 1) intro = 0;
         }
@@ -648,7 +649,7 @@ const Game = (() => {
         if (exiting) return;
         if (!running || !mine) return out();
         exiting = true;
-        Vadim.crumble(scene, mine); mine.visible = false;
+        Vadim.crumble(scene, mine);
         socket.emit('world:leave');   // остальные видят рассыпание сразу
         setTimeout(() => { mine.visible = true; out(); }, 2300);
     };
