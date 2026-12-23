@@ -82,59 +82,108 @@ const Vadim = (() => {
         state.reset = reset;
         return state;
     }
-    // выход из игры: модель рассыпается в песок
+    // выход из игры: модель осыпается песком своих же цветов и ложится кучкой
     function crumble(scene, root) {
         root.updateMatrixWorld(true);
-        const pos = [], col = [], sand = new THREE.Color(0xc2a36b), v = new THREE.Vector3(), cache = new Map();
+        const GRAINS = 14000, CELL = 0.07, ADD = 0.011, floor = root.position.y + 0.02, cache = new Map();
         const pixels = (img) => {
             if (!cache.has(img)) {
-                const c = document.createElement('canvas'); c.width = c.height = 128;
-                const g = c.getContext('2d'); g.drawImage(img, 0, 0, 128, 128);
-                cache.set(img, g.getImageData(0, 0, 128, 128).data);
+                const c = document.createElement('canvas'); c.width = c.height = 512;
+                const g = c.getContext('2d'); g.drawImage(img, 0, 0, 512, 512);
+                cache.set(img, g.getImageData(0, 0, 512, 512).data);
             }
             return cache.get(img);
         };
+        // все треугольники модели в текущей позе
+        const tris = [];
+        let area = 0;
         root.traverse((o) => {
             if (!o.isMesh || !o.visible) return;
-            const p = o.geometry.attributes.position, uv = o.geometry.attributes.uv, m = [].concat(o.material)[0];
-            const step = Math.max(1, Math.floor(p.count / 2500));
+            const p = o.geometry.attributes.position, uv = o.geometry.attributes.uv, index = o.geometry.index, m = [].concat(o.material)[0];
             let data = null;
             try { if (m.map?.image && uv) data = pixels(m.map.image); } catch (e) { data = null; }
-            for (let i = 0; i < p.count; i += step) {
-                v.fromBufferAttribute(p, i);
+            const verts = [];
+            for (let i = 0; i < p.count; i++) {
+                const v = new THREE.Vector3().fromBufferAttribute(p, i);
                 if (o.isSkinnedMesh) { if (o.applyBoneTransform) o.applyBoneTransform(i, v); else o.boneTransform?.(i, v); }
-                v.applyMatrix4(o.matrixWorld);
-                pos.push(v.x, v.y, v.z);
-                const c = (m.color || sand).clone();
-                if (data) {
-                    const k = (Math.floor((((uv.getY(i) % 1) + 1) % 1 * 127)) * 128 + Math.floor(((uv.getX(i) % 1) + 1) % 1 * 127)) * 4;
-                    c.setRGB(data[k] / 255, data[k + 1] / 255, data[k + 2] / 255);
-                }
-                c.lerp(sand, 0.55);
-                col.push(c.r, c.g, c.b);
+                verts.push(v.applyMatrix4(o.matrixWorld));
+            }
+            const n = index ? index.count : p.count, tri = new THREE.Triangle();
+            for (let i = 0; i + 2 < n; i += 3) {
+                const ids = [0, 1, 2].map((k) => (index ? index.getX(i + k) : i + k));
+                tri.set(verts[ids[0]], verts[ids[1]], verts[ids[2]]);
+                area += tri.getArea();
+                tris.push({ end: area, ids, verts, uv, data, color: m.color });
             }
         });
-        if (!pos.length) return;
-        const n = pos.length / 3, top = Math.max(...pos.filter((_, i) => i % 3 === 1));
-        const parts = Array.from({ length: n }, (_, i) => ({ wait: (1 - pos[i * 3 + 1] / top) * 0.8 + Math.random() * 0.2, vx: (Math.random() - 0.3) * 0.9, vy: 0, vz: (Math.random() - 0.5) * 0.6 }));
+        if (!area) return;
+        const pos = new Float32Array(GRAINS * 3), col = new Float32Array(GRAINS * 3);
+        // крупинки равномерно по поверхности, цвет берётся из текстуры в этой точке
+        for (let i = 0, t = 0; i < GRAINS; i++) {
+            const at = (i + Math.random()) / GRAINS * area;
+            while (t < tris.length - 1 && tris[t].end < at) t++;
+            const { ids, verts, uv, data, color } = tris[t];
+            const s = Math.sqrt(Math.random()), r = Math.random(), w = [1 - s, s * (1 - r), s * r];
+            for (let k = 0; k < 3; k++) {
+                pos[i * 3] += verts[ids[k]].x * w[k]; pos[i * 3 + 1] += verts[ids[k]].y * w[k]; pos[i * 3 + 2] += verts[ids[k]].z * w[k];
+            }
+            let c = [color?.r ?? 0.7, color?.g ?? 0.6, color?.b ?? 0.4];
+            if (data) {
+                const wrap = (x) => Math.floor((x - Math.floor(x)) * 511);
+                const u = wrap(ids.reduce((a, id, k) => a + uv.getX(id) * w[k], 0)), v = wrap(ids.reduce((a, id, k) => a + uv.getY(id) * w[k], 0));
+                const p = (v * 512 + u) * 4;
+                c = [data[p] / 255, data[p + 1] / 255, data[p + 2] / 255];
+            }
+            col.set(c, i * 3);
+        }
+        let top = floor;
+        for (let i = 0; i < GRAINS; i++) top = Math.max(top, pos[i * 3 + 1]);
+        // сыпаться начинает снизу вверх: опора рушится, верх оседает следом
+        const wait = new Float32Array(GRAINS), vel = new Float32Array(GRAINS * 3), done = new Uint8Array(GRAINS);
+        for (let i = 0; i < GRAINS; i++) {
+            wait[i] = (pos[i * 3 + 1] - floor) / (top - floor || 1) * 0.9 + Math.random() * 0.15;
+            vel[i * 3] = (Math.random() - 0.5) * 0.5; vel[i * 3 + 2] = (Math.random() - 0.5) * 0.5;
+        }
         const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        const mat = new THREE.PointsMaterial({ size: 0.07, vertexColors: true, transparent: true });
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        const mat = new THREE.PointsMaterial({ size: 0.045, vertexColors: true, transparent: true });
         const cloud = new THREE.Points(geo, mat); cloud.frustumCulled = false; scene.add(cloud);
+        const heap = new Map(), key = (x, z) => x * 4096 + z, height = (x, z) => heap.get(key(x, z)) || 0;
+        const settle = (i) => {
+            let x = Math.round(pos[i * 3] / CELL), z = Math.round(pos[i * 3 + 2] / CELL);
+            // песчинка скатывается, пока склон круче угла осыпания
+            for (let step = 0; step < 12; step++) {
+                let best = null, low = height(x, z) - 0.035;
+                const turn = Math.floor(Math.random() * 4);
+                for (let k = 0; k < 4; k++) {
+                    const [dx, dz] = [[1, 0], [0, 1], [-1, 0], [0, -1]][(k + turn) % 4];
+                    if (height(x + dx, z + dz) < low) { low = height(x + dx, z + dz); best = [x + dx, z + dz]; }
+                }
+                if (!best) break;
+                [x, z] = best;
+            }
+            const h = height(x, z);
+            pos[i * 3] = (x + Math.random() - 0.5) * CELL; pos[i * 3 + 2] = (z + Math.random() - 0.5) * CELL;
+            pos[i * 3 + 1] = floor + h;
+            heap.set(key(x, z), h + ADD);
+            done[i] = 1;
+        };
         const start = performance.now();
         let last = start;
         const tick = (now) => {
-            const t = (now - start) / 1000, dt = Math.min(0.05, Math.max(0, (now - last) / 1000)), a = geo.attributes.position;
+            const t = (now - start) / 1000, dt = Math.min(0.033, Math.max(0, (now - last) / 1000));
             last = now;
-            parts.forEach((q, i) => {
-                if (t < q.wait || a.getY(i) <= 0.04) return;
-                q.vy -= 6 * dt;
-                a.setXYZ(i, a.getX(i) + q.vx * dt, Math.max(0.04, a.getY(i) + q.vy * dt), a.getZ(i) + q.vz * dt);
-            });
-            a.needsUpdate = true;
-            mat.opacity = Math.min(1, Math.max(0, 2.4 - t));
-            if (t < 2.4) requestAnimationFrame(tick); else { scene.remove(cloud); geo.dispose(); mat.dispose(); }
+            for (let i = 0; i < GRAINS; i++) {
+                if (done[i] || t < wait[i]) continue;
+                const k = i * 3;
+                vel[k + 1] -= 9.8 * dt;
+                pos[k] += vel[k] * dt; pos[k + 1] += vel[k + 1] * dt; pos[k + 2] += vel[k + 2] * dt;
+                if (pos[k + 1] <= floor + height(Math.round(pos[k] / CELL), Math.round(pos[k + 2] / CELL))) settle(i);
+            }
+            geo.attributes.position.needsUpdate = true;
+            mat.opacity = Math.min(1, Math.max(0, 4 - t));
+            if (t < 4) requestAnimationFrame(tick); else { scene.remove(cloud); geo.dispose(); mat.dispose(); }
         };
         requestAnimationFrame(tick);
     }
