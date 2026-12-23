@@ -629,7 +629,7 @@ const Game = (() => {
         exiting = true;
         Vadim.crumble(scene, mine); mine.visible = false;
         socket.emit('world:leave');   // остальные видят рассыпание сразу
-        setTimeout(() => { mine.visible = true; out(); }, 2200);
+        setTimeout(() => { mine.visible = true; out(); }, 3500);
     };
 
     function start() {
