@@ -1,7 +1,10 @@
 // Полный экран только в мобильном Telegram Mini App
 (() => {
     const tg = window.Telegram?.WebApp, screen = document.getElementById('screen-game');
-    const mobileTelegram = !!(tg?.initData && ['android', 'android_x', 'ios'].includes((tg.platform || '').toLowerCase()));
+    const mobileTelegram = !!(tg?.initData && (
+        ['android', 'android_x', 'ios'].includes((tg.platform || '').toLowerCase()) ||
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    ));
     const tgOk = !!(mobileTelegram && typeof tg.requestFullscreen === 'function' && (!tg.isVersionAtLeast || tg.isVersionAtLeast('8.0')));
     const isFull = () => !!tg?.isFullscreen;
     const top = (px) => `top:calc(${px}px + max(env(safe-area-inset-top), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px))`;
@@ -36,11 +39,3 @@
     };
     screen.append(button);
     // Повторный запрос из обработчика жеста помогает мобильным клиентам, где автозапрос не сработал.
-    document.addEventListener('pointerup', (e) => {
-        if (!turnedOff && !isFull()) enter();
-    }, { capture: true, passive: true });
-    const refit = () => setTimeout(() => window.dispatchEvent(new Event('resize')), 150);
-    tg.onEvent?.('fullscreenChanged', () => { requestPending = false; refit(); });
-    tg.onEvent?.('fullscreenFailed', (event) => { requestPending = false; console.warn('Telegram fullscreen request failed:', event?.error); });
-    tg.onEvent?.('activated', () => { if (!turnedOff) enter(); });
-})();
