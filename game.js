@@ -195,6 +195,11 @@ const Game = (() => {
     function animateHuman(g, moving, t) {
         const u = g.userData;
         if (u.anim) {
+            // плавный разворот по кратчайшей дуге, не быстрее ~430° в секунду
+            const prev = u.yaw ?? g.rotation.y, diff = Math.atan2(Math.sin(g.rotation.y - prev), Math.cos(g.rotation.y - prev));
+            const turn = diff * (1 - Math.exp(-fdt * 12)), max = 7.5 * fdt;
+            u.yaw = prev + Math.max(-max, Math.min(max, turn));
+            g.rotation.y = u.yaw;
             // в клипе прицеливания ствол смотрит чуть левее, доворачиваем
             u.glb.rotation.y += ((u.aiming ? -0.22 : 0) - u.glb.rotation.y) * 0.2;
             u.anim.update(fdt, moving, u.aiming);
