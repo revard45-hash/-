@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://distant-tri-compute-lean.trycloudflare.com';
+const SERVER_URL = 'wss://dynamic-surname-symantec-transmission.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
