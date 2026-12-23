@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://careers-plains-blink-has.trycloudflare.com';
+const SERVER_URL = 'wss://sagem-parent-reports-actual.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
@@ -13,10 +13,14 @@ let micStream = null, micNodes = null, workletReady = null;
 let playAt = 0, playing = [];
 
 const tg = window.Telegram?.WebApp;
+const mobileTelegram = !!(tg?.initData && (
+    ['android', 'android_x', 'ios'].includes((tg.platform || '').toLowerCase()) ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+));
 
 if (tg) {
     tg.ready();
-    if (['android', 'android_x', 'ios'].includes((tg.platform || '').toLowerCase())) {
+    if (mobileTelegram) {
         tg.expand();
         // чтобы слайд вниз не сворачивал мини-приложение на телефоне
         try { tg.disableVerticalSwipes(); } catch (_) {}
@@ -35,7 +39,3 @@ document.body.addEventListener('click', initAudioContext);
 
 // --- ЗВУКИ ---
 function playBeep(freq, duration) {
-    if (!audioContext) return;
-    const osc = audioContext.createOscillator();
-    const gain = audioContext.createGain();
-    osc.connect(gain); gain.connect(audioContext.destination);
