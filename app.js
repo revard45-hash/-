@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://tattoo-technique-powered-opt.trycloudflare.com';
+const SERVER_URL = 'wss://stage-podcasts-rca-interracial.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
