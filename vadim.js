@@ -170,10 +170,11 @@ const Vadim = (() => {
         state.reset = reset;
         return state;
     }
-    // выход из игры: модель осыпается песком своих же цветов и ложится кучкой
-    function crumble(scene, root) {
+    // точки по поверхности модели с цветами её текстур
+    function sample(root, GRAINS) {
         root.updateMatrixWorld(true);
-        const GRAINS = 14000, CELL = 0.07, ADD = 0.011, floor = root.position.y + 0.02, cache = new Map();
+        const cache = new Map(), tris = [];
+        let area = 0;
         const pixels = (img) => {
             if (!cache.has(img)) {
                 const c = document.createElement('canvas'); c.width = c.height = 512;
@@ -182,9 +183,6 @@ const Vadim = (() => {
             }
             return cache.get(img);
         };
-        // все треугольники модели в текущей позе
-        const tris = [];
-        let area = 0;
         root.traverse((o) => {
             if (!o.isMesh || !o.visible) return;
             const p = o.geometry.attributes.position, uv = o.geometry.attributes.uv, index = o.geometry.index, m = [].concat(o.material)[0];
@@ -204,9 +202,8 @@ const Vadim = (() => {
                 tris.push({ end: area, ids, verts, uv, data, color: m.color });
             }
         });
-        if (!area) return;
+        if (!area) return null;
         const pos = new Float32Array(GRAINS * 3), col = new Float32Array(GRAINS * 3);
-        // крупинки равномерно по поверхности, цвет берётся из текстуры в этой точке
         for (let i = 0, t = 0; i < GRAINS; i++) {
             const at = (i + Math.random()) / GRAINS * area;
             while (t < tris.length - 1 && tris[t].end < at) t++;
@@ -217,63 +214,85 @@ const Vadim = (() => {
             }
             let c = [color?.r ?? 0.7, color?.g ?? 0.6, color?.b ?? 0.4];
             if (data) {
-                const wrap = (x) => Math.floor((x - Math.floor(x)) * 511);
-                const u = wrap(ids.reduce((a, id, k) => a + uv.getX(id) * w[k], 0)), v = wrap(ids.reduce((a, id, k) => a + uv.getY(id) * w[k], 0));
-                const p = (v * 512 + u) * 4;
+                const mix = (get) => { const x = ids.reduce((a, id, k) => a + get(id) * w[k], 0); return Math.floor((x - Math.floor(x)) * 511); };
+                const p = (mix((id) => uv.getY(id)) * 512 + mix((id) => uv.getX(id))) * 4;
                 c = [data[p] / 255, data[p + 1] / 255, data[p + 2] / 255];
             }
             col.set(c, i * 3);
         }
-        let top = floor;
-        for (let i = 0; i < GRAINS; i++) top = Math.max(top, pos[i * 3 + 1]);
-        // сыпаться начинает снизу вверх: опора рушится, верх оседает следом
-        const wait = new Float32Array(GRAINS), vel = new Float32Array(GRAINS * 3), done = new Uint8Array(GRAINS);
-        for (let i = 0; i < GRAINS; i++) {
-            wait[i] = (pos[i * 3 + 1] - floor) / (top - floor || 1) * 0.9 + Math.random() * 0.15;
-            vel[i * 3] = (Math.random() - 0.5) * 0.5; vel[i * 3 + 2] = (Math.random() - 0.5) * 0.5;
-        }
+        return { pos, col };
+    }
+    function cloudFrom(scene, pos, col) {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-        const mat = new THREE.PointsMaterial({ size: 0.045, vertexColors: true, transparent: true });
-        const cloud = new THREE.Points(geo, mat); cloud.frustumCulled = false; scene.add(cloud);
-        const heap = new Map(), key = (x, z) => x * 4096 + z, height = (x, z) => heap.get(key(x, z)) || 0;
-        const settle = (i) => {
-            let x = Math.round(pos[i * 3] / CELL), z = Math.round(pos[i * 3 + 2] / CELL);
-            // песчинка скатывается, пока склон круче угла осыпания
-            for (let step = 0; step < 12; step++) {
-                let best = null, low = height(x, z) - 0.035;
-                const turn = Math.floor(Math.random() * 4);
-                for (let k = 0; k < 4; k++) {
-                    const [dx, dz] = [[1, 0], [0, 1], [-1, 0], [0, -1]][(k + turn) % 4];
-                    if (height(x + dx, z + dz) < low) { low = height(x + dx, z + dz); best = [x + dx, z + dz]; }
-                }
-                if (!best) break;
-                [x, z] = best;
-            }
-            const h = height(x, z);
-            pos[i * 3] = (x + Math.random() - 0.5) * CELL; pos[i * 3 + 2] = (z + Math.random() - 0.5) * CELL;
-            pos[i * 3 + 1] = floor + h;
-            heap.set(key(x, z), h + ADD);
-            done[i] = 1;
-        };
-        const start = performance.now();
+        const cloud = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.045, vertexColors: true }));
+        cloud.frustumCulled = false; scene.add(cloud);
+        return cloud;
+    }
+    const drop = (scene, cloud) => { scene.remove(cloud); cloud.geometry.dispose(); cloud.material.dispose(); };
+    // уход: песок осыпается и проваливается под землю
+    function crumble(scene, root) {
+        const data = sample(root, 12000);
+        if (!data) return;
+        const { pos, col } = data, n = pos.length / 3, floor = root.position.y;
+        const wait = new Float32Array(n), vel = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) {
+            wait[i] = Math.max(0, pos[i * 3 + 1] - floor) / 2.8 * 0.8 + Math.random() * 0.2;
+            vel[i * 3] = (Math.random() - 0.5) * 0.6; vel[i * 3 + 2] = (Math.random() - 0.5) * 0.6;
+        }
+        const cloud = cloudFrom(scene, pos, col), start = performance.now();
         let last = start;
         const tick = (now) => {
             const t = (now - start) / 1000, dt = Math.min(0.033, Math.max(0, (now - last) / 1000));
             last = now;
-            for (let i = 0; i < GRAINS; i++) {
-                if (done[i] || t < wait[i]) continue;
+            for (let i = 0; i < n; i++) {
                 const k = i * 3;
-                vel[k + 1] -= 9.8 * dt;
+                if (t < wait[i] || pos[k + 1] < floor - 2) continue;
+                vel[k + 1] -= 7 * dt;
                 pos[k] += vel[k] * dt; pos[k + 1] += vel[k + 1] * dt; pos[k + 2] += vel[k + 2] * dt;
-                if (pos[k + 1] <= floor + height(Math.round(pos[k] / CELL), Math.round(pos[k + 2] / CELL))) settle(i);
             }
-            geo.attributes.position.needsUpdate = true;
-            mat.opacity = Math.min(1, Math.max(0, 4 - t));
-            if (t < 4) requestAnimationFrame(tick); else { scene.remove(cloud); geo.dispose(); mat.dispose(); }
+            cloud.geometry.attributes.position.needsUpdate = true;
+            if (t < 2.3) requestAnimationFrame(tick); else drop(scene, cloud);
         };
         requestAnimationFrame(tick);
     }
-    return { create, fireStick, crumble };
+    // появление: песок поднимается из-под земли и складывается в игрока
+    function assemble(scene, root) {
+        const data = sample(root, 12000);
+        if (!data) return;
+        const end = data.pos, pos = end.slice(), n = pos.length / 3, floor = root.position.y, origin = root.position.clone();
+        const from = new Float32Array(n * 3), wait = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+            from.set([end[i * 3] + (Math.random() - 0.5) * 1.4, floor - 0.2 - Math.random() * 1.2, end[i * 3 + 2] + (Math.random() - 0.5) * 1.4], i * 3);
+            wait[i] = Math.max(0, end[i * 3 + 1] - floor) / 2.8 * 0.9 + Math.random() * 0.2;
+        }
+        pos.set(from);
+        root.visible = false;
+        const cloud = cloudFrom(scene, pos, data.col), start = performance.now();
+        const tick = (now) => {
+            const t = (now - start) / 1000;
+            for (let i = 0; i < n * 3; i++) {
+                const p = Math.min(1, Math.max(0, (t - wait[(i / 3) | 0]) / 0.8));
+                pos[i] = from[i] + (end[i] - from[i]) * (1 - (1 - p) * (1 - p));
+            }
+            cloud.geometry.attributes.position.needsUpdate = true;
+            cloud.position.copy(root.position).sub(origin);   // если игрок уже идёт
+            if (t < 2) requestAnimationFrame(tick); else { root.visible = true; drop(scene, cloud); }
+        };
+        requestAnimationFrame(tick);
+    }
+    // плавное движение чужих игроков: показываем с задержкой 200 мс между принятыми точками
+    function follow(o, now, dt) {
+        const b = o.buf, at = now - 200, p = o.m.position;
+        while (b.length > 2 && b[1].t <= at) b.shift();
+        const a = b[0], c = b[1] || a, k = c.t > a.t ? Math.min(1, Math.max(0, (at - a.t) / (c.t - a.t))) : 1;
+        const dx = a.x + (c.x - a.x) * k - p.x, dz = a.z + (c.z - a.z) * k - p.z, d = Math.hypot(dx, dz);
+        // после зависания догоняет бегом, а не телепортируется (кроме очень больших разрывов)
+        const step = d > 25 ? d : Math.min(d, 8.5 * dt), s = d > 1e-4 ? step / d : 0;
+        p.x += dx * s; p.z += dz * s;
+        o.speed = (o.speed || 0) + (step / Math.max(dt, 0.001) - (o.speed || 0)) * Math.min(1, dt * 8);
+        return (o.moving = o.speed > (o.moving ? 0.5 : 1.3));
+    }
+    return { create, fireStick, crumble, assemble, follow };
 })();
