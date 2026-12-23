@@ -65,7 +65,7 @@ const Game = (() => {
             if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
             const loader = new THREE.GLTFLoader(); let left = 2;
             const done = () => { if (!--left) resolve(); };
-            loader.load('vadim.glb?v=1', (g) => { fighterGltf = g; done(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); done(); });
+            loader.load('vadim.glb?v=2', (g) => { fighterGltf = g; done(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); done(); });
             loader.load('Fox.glb', (g) => { fox = g; done(); }, undefined, done);
         });
     }
@@ -161,6 +161,16 @@ const Game = (() => {
     }
 
     // Боец Вадим: модель, дробовик и все анимации в vadim.glb
+    function setHp(g, hp) {
+        const u = g.userData;
+        if (!u.hb || u.hp === hp || !Number.isFinite(hp)) return;
+        u.hp = hp;
+        const x = u.bar.getContext('2d');
+        x.fillStyle = '#000'; x.fillRect(0, 0, 128, 14);
+        x.fillStyle = '#3a0d0d'; x.fillRect(2, 2, 124, 10);
+        x.fillStyle = hp > 60 ? '#3ecf4a' : hp > 30 ? '#e6b422' : '#e23b2e'; x.fillRect(2, 2, 124 * Math.max(0, hp) / 100, 10);
+        u.hb.material.map.needsUpdate = true;
+    }
     function fighterModel(name) {
         const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
         m.scale.setScalar(2.6 / 1.8);
@@ -171,7 +181,11 @@ const Game = (() => {
         });
         inner.add(m); g.add(inner);
         const lb = label(name); lb.position.y = 3.5; g.add(lb);
-        g.userData = { glb: inner, anim: Vadim.create(fighterGltf, m), aiming: false, lb, name };
+        const bar = document.createElement('canvas'); bar.width = 128; bar.height = 14;
+        const hb = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(bar), depthTest: false, transparent: true }));
+        hb.scale.set(1.5, 0.165, 1); hb.position.y = 3.2; g.add(hb);
+        g.userData = { glb: inner, anim: Vadim.create(fighterGltf, m), aiming: false, lb, name, hb, bar, hp: null };
+        setHp(g, 100);
         return g;
     }
 
@@ -227,12 +241,6 @@ const Game = (() => {
         g.userData.health = 5;
         return g;
     }
-    function shotTracer(start, end, hit) {
-        const geometry = new THREE.BufferGeometry().setFromPoints([start, end]);
-        const material = new THREE.LineBasicMaterial({ color: hit ? 0xffe28a : 0xff5544, transparent: true, opacity: 0.9 });
-        const line = new THREE.Line(geometry, material); scene.add(line);
-        setTimeout(() => { if (scene) scene.remove(line); geometry.dispose(); material.dispose(); }, 110);
-    }
     // куда смотрит персонаж при стрельбе: по джойстику атаки или туда же, куда камера
     function aimFacing(dir) {
         if (!dir) return cameraYaw + Math.PI;
@@ -240,7 +248,7 @@ const Game = (() => {
     }
     function shootMonster(dir) {
         const now = performance.now();
-        if (!running || !mine || now - lastShot < 1150) return;   // пока идёт перезарядка
+        if (!running || !mine || downed || now - lastShot < 1150) return;   // пока идёт перезарядка
         lastShot = now;
         obj.ry = aimFacing(dir);
         // помощь прицеливания: если Бобожир почти на линии огня, доворачиваем на него
@@ -260,12 +268,17 @@ const Game = (() => {
     }
     function onMonsterShot(d) {
         if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.z) || !Number.isFinite(d.yaw)) return;
-        const start = new THREE.Vector3(d.x, 1.45, d.z);
         const end = d.hit
             ? new THREE.Vector3(d.monsterX, 1.9, d.monsterZ)
-            : start.clone().add(new THREE.Vector3(Math.sin(d.yaw), 0, Math.cos(d.yaw)).multiplyScalar(22));
-        shotTracer(start, end, !!d.hit);
-        if (d.shooter !== tgUser?.id) others.get(d.shooter)?.m.userData.anim?.shoot();
+            : new THREE.Vector3(d.x + Math.sin(d.yaw) * 22, 1.9, d.z + Math.cos(d.yaw) * 22);
+        const own = d.shooter === tgUser?.id;
+        if (!own) others.get(d.shooter)?.m.userData.anim?.shoot();
+        // даём стрелку вскинуть ружьё и пускаем заряд из дула
+        setTimeout(() => {
+            if (!running) return;
+            const from = modelOf(d.shooter)?.userData.anim?.muzzle() || new THREE.Vector3(d.x, 1.9, d.z);
+            Vadim.shotFx(scene, from, end, !!d.hit);
+        }, own ? 30 : 140);
         if (d.shooter !== tgUser?.id) return;
         if (!d.hit && monster?.visible) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
         else if (d.killed) showToast('Бобожир повержен! Он вернётся через 5 секунд.');
@@ -395,6 +408,22 @@ const Game = (() => {
     }
 
     // ---------- сеть ----------
+    let downed = false;   // свой персонаж убит
+    const modelOf = (id) => (id === tgUser?.id ? mine : others.get(id)?.m);
+    function onHurt(d) { const m = modelOf(d.id); if (!m) return; setHp(m, d.hp); m.userData.anim?.hurt(); }
+    function onDied(d) {
+        const m = modelOf(d.id);
+        if (!m) return;
+        setHp(m, 0); m.userData.anim?.die(d.clip);
+        if (m === mine) { downed = true; stopStick(); fire.reset(); mouseAim = false; }
+    }
+    function onRespawn(d) {
+        const m = modelOf(d.id);
+        if (!m) return;
+        setHp(m, 100); m.userData.anim?.revive();
+        if (m === mine) { downed = false; intro = performance.now(); }
+        else others.get(d.id).snap = true;
+    }
     const joined = new Set();   // кто только что вошёл: им проигрываем появление из песка
     function onJoined(d) { const o = others.get(d.id); if (o) o.spawn = true; else joined.add(d.id); }
     function onState(s) {
@@ -404,7 +433,7 @@ const Game = (() => {
         clock = clock === null || Math.abs(lag - clock) > 1500 ? lag : Math.min(lag, clock + 2);
         const stamp = s.t ? s.t + clock : arrived;
         const seen = new Set();
-        for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim] of s.p) {
+        for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim, hp] of s.p) {
             seen.add(id);
             if (id === tgUser?.id) continue;
             let o = others.get(id);
@@ -413,6 +442,8 @@ const Game = (() => {
             if (o.buf.length > 30) o.buf.shift();
             Object.assign(o, { try: ry, dig, pocket, name });
             o.m.userData.aiming = !!aim;
+            setHp(o.m, hp ?? 100);
+            if (o.snap) { o.snap = false; o.m.position.set(x, 0, z); o.buf = [{ t: stamp, x, z }]; o.spawn = true; }
         }
         for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m, true); others.delete(id); }
         const ids = new Set(s.u.map((u) => u[0]));
@@ -429,11 +460,12 @@ const Game = (() => {
     }
     function onMe(m) {
         info = { ...info, ...m };
+        if (Number.isFinite(m.hp) && mine) setHp(mine, m.hp);
         if (m.tp) { obj.x = m.tp[0]; obj.z = m.tp[1]; }
         if (m.msg) showToast(m.msg);
         hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
     }
-    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
+    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:hurt': onHurt, 'world:died': onDied, 'world:respawn': onRespawn, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
         'world:dig': (d) => { digEnd = Date.now() + d.ms; },
         'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
 
@@ -443,6 +475,7 @@ const Game = (() => {
         const dt = Math.min(0.1, (now - last) / 1000 || 0.016); last = now; walk += dt; fdt = dt;
         let ix = stick.x + (keys.d || keys.ArrowRight ? 1 : 0) - (keys.a || keys.ArrowLeft ? 1 : 0);
         let iz = stick.z + (keys.s || keys.ArrowDown ? 1 : 0) - (keys.w || keys.ArrowUp ? 1 : 0);
+        if (downed) ix = iz = 0;   // убитый не двигается
         const len = Math.hypot(ix, iz), moving = len > 0.15;
         if (moving) {
             const moveX = ix * Math.cos(cameraYaw) + iz * Math.sin(cameraYaw);
@@ -451,9 +484,9 @@ const Game = (() => {
             obj.x = Math.max(-world.size, Math.min(world.size, obj.x + moveX * k)); obj.z = Math.max(-world.size, Math.min(world.size, obj.z + moveZ * k));
             obj.ry = Math.atan2(moveX, moveZ);
         }
-        const aiming = fire.aiming || mouseAim;
+        const aiming = !downed && (fire.aiming || mouseAim);
         if (aiming) { obj.ry = aimFacing(fire.aiming ? fire : null); lastFacing = obj.ry; }
-        else if (now < faceUntil) obj.ry = lastFacing;
+        else if (!downed && now < faceUntil) obj.ry = lastFacing;
         mine.userData.aiming = aiming;
         mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
         setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
