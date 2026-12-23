@@ -195,9 +195,9 @@ const Game = (() => {
     function animateHuman(g, moving, t) {
         const u = g.userData;
         if (u.anim) {
-            u.anim.update(fdt, moving, u.aiming);
             // в клипе прицеливания ствол смотрит чуть левее, доворачиваем
             u.glb.rotation.y += ((u.aiming ? -0.22 : 0) - u.glb.rotation.y) * 0.2;
+            u.anim.update(fdt, moving, u.aiming);
             return;
         }
         if (u.mixer) {
