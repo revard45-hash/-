@@ -505,7 +505,7 @@ const Game = (() => {
         if (intro) {
             if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
             // камера висит над персонажем и опускается к нему без поворота; темнота — тот же туман игры
-            const x = Math.min(1, Math.max(0, (now - intro) / 500)), e = x * x * (3 - 2 * x);
+            const x = Math.min(1, Math.max(0, (now - intro) / 900)), e = x * x * (3 - 2 * x);
             // старт высоко и далеко; за 0.5 с камера подлетает вплотную
             const far = 60, dist = far + (cameraDistance - far) * e;
             camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 55 + (cameraHeight - 55) * e, obj.z + Math.cos(cameraYaw) * dist);
