@@ -236,14 +236,19 @@ const Game = (() => {
     }
     function shootMonster(dir) {
         const now = performance.now();
-        if (!running || !mine || now - lastShot < 650) return;
+        if (!running || !mine || now - lastShot < 720) return;   // чуть больше серверных 650 мс
         lastShot = now;
         obj.ry = aimFacing(dir);
+        // помощь прицеливания: если Бобожир почти на линии огня, доворачиваем на него
+        if (monster?.visible) {
+            const to = Math.atan2(monster.position.x - obj.x, monster.position.z - obj.z);
+            const off = Math.atan2(Math.sin(to - obj.ry), Math.cos(to - obj.ry));
+            if (Math.abs(off) < 0.6 && Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z) < 28) obj.ry = to;
+        }
         mine.rotation.y = obj.ry;
         mine.userData.anim?.shoot();
         lastFacing = obj.ry; faceUntil = now + 1200;
-        if (!monster || !monster.visible) return;
-        socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry });
+        socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: 1 });
         // сервер ждёт направление, куда смотрит персонаж
         socket.emit('world:shoot', { yaw: obj.ry }, (result) => {
             if (result?.dead) showToast('Бобожир пока повержен.');
@@ -258,7 +263,7 @@ const Game = (() => {
         shotTracer(start, end, !!d.hit);
         if (d.shooter !== tgUser?.id) others.get(d.shooter)?.m.userData.anim?.shoot();
         if (d.shooter !== tgUser?.id) return;
-        if (!d.hit) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
+        if (!d.hit && monster?.visible) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
         else if (d.killed) showToast('Бобожир повержен! Он вернётся через 5 секунд.');
         else showToast(`Попадание! Осталось попаданий: ${d.health}`);
     }
@@ -389,14 +394,15 @@ const Game = (() => {
     function onState(s) {
         state = s;
         const seen = new Set();
-        for (const [id, x, z, ry, name, hue, dig, pocket, skin] of s.p) {
+        for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim] of s.p) {
             seen.add(id);
             if (id === tgUser?.id) continue;
             let o = others.get(id);
             if (!o) { o = { m: human(hue, name, skin), x, z }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
             Object.assign(o, { tx: x, tz: z, try: ry, dig, pocket, name });
+            o.m.userData.aiming = !!aim;
         }
-        for (const [id, o] of others) if (!seen.has(id)) { scene.remove(o.m); others.delete(id); }
+        for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m); scene.remove(o.m); others.delete(id); }
         const ids = new Set(s.u.map((u) => u[0]));
         for (const [id, m] of mushrooms) if (!ids.has(id)) { scene.remove(m); mushrooms.delete(id); picked.delete(id); }
         for (const [id, x, z] of s.u) if (!mushrooms.has(id)) { const m = mushroomMesh(); m.position.set(x, 0, z); scene.add(m); mushrooms.set(id, m); }
@@ -439,7 +445,7 @@ const Game = (() => {
         mine.userData.aiming = aiming;
         mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
         setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
-        if (now - sent > 100) { sent = now; socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry }); }
+        if (now - sent > 100) { sent = now; socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: mine.userData.aiming || now < faceUntil ? 1 : 0 }); }
         for (const o of others.values()) {
             o.m.position.x += (o.tx - o.m.position.x) * 0.25; o.m.position.z += (o.tz - o.m.position.z) * 0.25;
             const mv = Math.hypot(o.tx - o.m.position.x, o.tz - o.m.position.z) > 0.05;
@@ -615,7 +621,16 @@ const Game = (() => {
         cameraDistance = clampCameraDistance(cameraDistance + Math.sign(e.deltaY) * 0.9);
     }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    document.getElementById('g-exit').onclick = () => document.querySelector('#tabs button').click();
+    let exiting = false;
+    document.getElementById('g-exit').onclick = () => {
+        const out = () => { exiting = false; document.querySelector('#tabs button').click(); };
+        if (exiting) return;
+        if (!running || !mine) return out();
+        exiting = true;
+        Vadim.crumble(scene, mine); mine.visible = false;
+        socket.emit('world:leave');   // остальные видят рассыпание сразу
+        setTimeout(() => { mine.visible = true; out(); }, 2200);
+    };
 
     function start() {
         if (running || !socket?.connected || !socket.authenticated) return;
