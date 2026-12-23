@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
-    <div id="boot"><i></i><p>Загрузка…</p><button type="button" onclick="bootDone()" hidden>Открыть без ожидания</button></div>
+    <div id="boot"><i></i><p>Загрузка…</p></div>
     <style>
         html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
         #skin-btn { display: none; }
@@ -20,7 +20,6 @@
     <script>
         // экран загрузки висит, пока не придут контакты
         window.bootDone = () => document.getElementById('boot')?.remove();
-        setTimeout(() => { const b = document.querySelector('#boot button'); if (b) b.hidden = false; }, 15000);
         fetch('vadim.glb?v=1').catch(() => {});   // модель игры заранее кладём в кэш
     </script>
 
@@ -190,8 +189,8 @@
     <script src="GLTFLoader.js?v=1"></script>
     <script src="SkeletonUtils.js?v=1"></script>
     <script src="sections.js?v=7"></script>
-    <script src="vadim.js?v=6"></script>
-    <script src="game.js?v=22"></script>
+    <script src="vadim.js?v=7"></script>
+    <script src="game.js?v=23"></script>
     <script>
         (() => {
             const game = document.getElementById('screen-game'), fit = () => window.dispatchEvent(new Event('resize'));
@@ -201,5 +200,15 @@
             window.Telegram?.WebApp?.onEvent?.('viewportChanged', later);
         })();
     </script>
+    <div id="rotate"><b>⟳</b><p>Поверни телефон горизонтально</p><button type="button" onclick="document.querySelector('#tabs button').click()">Назад</button></div>
+    <style>
+        body.in-game::before, body.in-game::after { display: none !important; }
+        body.in-game .screen { animation: none !important; }
+        #g-shader-toggle { display: none !important; }
+        #rotate { display: none; position: fixed; inset: 0; z-index: 9000; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: #000; color: #fff; font: 20px sans-serif; text-align: center; }
+        #rotate b { font-size: 80px; animation: turn 1.6s ease-in-out infinite; }
+        @keyframes turn { 50% { transform: rotate(90deg); } }
+        @media (orientation: portrait) and (pointer: coarse) { body.in-game #rotate { display: flex; } }
+    </style>
 </body>
 </html>
