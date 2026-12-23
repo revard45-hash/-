@@ -130,7 +130,39 @@ const Vadim = (() => {
             cur[slot] = action;
         };
         let shot = 0, hold = 0, stop = 0, wasAimWalk = false;
+        // ранение: рывок корпуса и головы поверх любой позы, руки остаются на дробовике
+        const flinch = {};
+        ['Hit_Stand', 'Hit_Walk'].forEach((name) => {
+            const clip = gltf.animations.find((a) => a.name === name);
+            if (!clip) return;
+            const part = new THREE.AnimationClip(name + '_add', clip.duration, clip.tracks.filter((t) => /(Spine|Spine1|Spine2|Neck|Head)\.quaternion$/.test(t.name)).map((t) => t.clone()));
+            flinch[name] = mixer.clipAction(THREE.AnimationUtils.makeClipAdditive(part));
+            flinch[name].setLoop(THREE.LoopOnce, 1);
+        });
+        let dead = false;
+        function hurt() {
+            if (dead) return;
+            const action = flinch[walking ? 'Hit_Walk' : 'Hit_Stand'];
+            if (action) action.reset().play();
+        }
+        function die(name) {
+            if (dead || !legs[name]) return;
+            dead = true; since = 9; shot = hold = stop = 0; legsYaw = 0;
+            if (forend) forend.position.z = 0;
+            Object.values(flinch).forEach((a) => a.stop());
+            feet.forEach((f) => { f.plant = null; f.step = 1; });
+            play('legs', legs[name], true); play('top', top[name], true);
+        }
+        function revive() { if (!dead) return; dead = false; mixer.stopAllAction(); delete cur.legs; delete cur.top; update(0, false, false); }
+        let walking = false;
         function update(dt, moving, aiming) {
+            walking = moving;
+            if (dead) {
+                touched.forEach((x) => x.b.quaternion.copy(x.q));
+                mixer.update(dt);
+                touched.forEach((x) => x.q.copy(x.b.quaternion));
+                return;
+            }
             shot = Math.max(0, shot - dt); hold = Math.max(0, hold - dt); stop = Math.max(0, stop - dt);
             const aim = aiming || hold > 0;
             if (wasAimWalk && !moving && aim) stop = 0.9;   // остановка из прицельной ходьбы
@@ -158,7 +190,8 @@ const Vadim = (() => {
             if (cur.top === top.Shot_Recoil) cur.top.reset().play();
         }
         update(0, false, false);
-        return { update, shoot };
+        const muzzle = () => (gun ? (root.updateWorldMatrix(true, true), gun.localToWorld(new THREE.Vector3(0, 0.083, 0.565))) : null);
+        return { update, shoot, hurt, die, revive, muzzle };
     }
 
     // джойстик атаки: потянул - целишься, отпустил - выстрел; короткий тап - выстрел по камере
@@ -370,6 +403,62 @@ const Vadim = (() => {
         };
         requestAnimationFrame(tick);
     }
+    // выстрел: вспышка у дула, дробь, дым и пыль в точке попадания
+    let puffTex = null, lamp = null;
+    function puffTexture() {
+        if (puffTex) return puffTex;
+        const c = document.createElement('canvas'); c.width = c.height = 64;
+        const g = c.getContext('2d'), r = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.45, 'rgba(255,255,255,0.55)'); r.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = r; g.fillRect(0, 0, 64, 64);
+        return (puffTex = new THREE.CanvasTexture(c));
+    }
+    function animate(life, step, done) {
+        const start = performance.now();
+        const tick = (now) => { const t = Math.max(0, (now - start) / 1000); if (t < life) { step(t); requestAnimationFrame(tick); } else done(); };
+        requestAnimationFrame(tick);
+    }
+    function puff(scene, at, color, size, grow, life, velocity, additive) {
+        const mat = new THREE.SpriteMaterial({ map: puffTexture(), color, transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending });
+        const sp = new THREE.Sprite(mat); sp.position.copy(at); sp.scale.setScalar(size); scene.add(sp);
+        mat.rotation = Math.random() * 6.28;
+        animate(life, (t) => {
+            const k = t / life, slow = (1 - Math.exp(-4 * t)) / 4;   // дым быстро вылетает и тормозит
+            sp.position.copy(at).addScaledVector(velocity, slow); sp.position.y += 0.35 * t * (additive ? 0 : 1);
+            sp.scale.setScalar(size + grow * Math.sqrt(k)); mat.opacity = (additive ? 1 : 0.6) * (1 - k);
+        }, () => { scene.remove(sp); mat.dispose(); });
+    }
+    function shotFx(scene, from, to, hit) {
+        const dir = to.clone().sub(from).normalize(), length = from.distanceTo(to);
+        const jitter = (s) => new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s);
+        // вспышка: ядро, язык пламени и искры
+        puff(scene, from, 0xfff1c0, 0.55, 0.5, 0.09, jitter(0), true);
+        puff(scene, from.clone().addScaledVector(dir, 0.3), 0xff8a20, 0.45, 0.6, 0.11, dir.clone().multiplyScalar(5), true);
+        for (let i = 0; i < 9; i++) puff(scene, from, 0xffb040, 0.09, 0, 0.14 + Math.random() * 0.12, dir.clone().multiplyScalar(16 + Math.random() * 14).add(jitter(14)), true);
+        for (let i = 0; i < 10; i++) puff(scene, from.clone().addScaledVector(dir, Math.random() * 0.3), 0x8f8a84, 0.15, 0.6 + Math.random() * 0.7, 0.7 + Math.random() * 0.8, dir.clone().multiplyScalar(2 + Math.random() * 7).add(jitter(2)), false);
+        // свет вспышки: одна лампа на сцену, чтобы не пересобирать шейдеры
+        if (!lamp || lamp.parent !== scene) { lamp = new THREE.PointLight(0xffa040, 0, 9); scene.add(lamp); }
+        lamp.position.copy(from);
+        animate(0.12, (t) => { lamp.intensity = 2.5 * (1 - t / 0.12); }, () => { lamp.intensity = 0; });
+        // дробь: короткие светящиеся росчерки с разбросом
+        for (let i = 0; i < 7; i++) {
+            const end = to.clone().add(jitter(i ? length * 0.07 : 0)), path = end.clone().sub(from), d = path.length();
+            path.normalize();
+            const geo = new THREE.BufferGeometry().setFromPoints([from, from]);
+            const mat = new THREE.LineBasicMaterial({ color: 0xffd27a, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+            const line = new THREE.Line(geo, mat); line.frustumCulled = false; scene.add(line);
+            const speed = 80 + Math.random() * 25, p = geo.attributes.position;
+            animate((d + 1.6) / speed, (t) => {
+                const head = Math.min(d, t * speed), tail = Math.max(0, Math.min(d, t * speed - 1.6));
+                p.setXYZ(0, from.x + path.x * tail, from.y + path.y * tail, from.z + path.z * tail);
+                p.setXYZ(1, from.x + path.x * head, from.y + path.y * head, from.z + path.z * head);
+                p.needsUpdate = true;
+            }, () => { scene.remove(line); geo.dispose(); mat.dispose(); });
+        }
+        if (hit) setTimeout(() => {
+            for (let i = 0; i < 7; i++) puff(scene, to, i < 3 ? 0xffc060 : 0x5a1010, 0.2, 0.7, 0.25 + Math.random() * 0.35, jitter(7), i < 3);
+        }, length / 92 * 1000);
+    }
     // плавное движение чужих игроков: показываем с задержкой 200 мс между принятыми точками
     function follow(o, now, dt) {
         const b = o.buf, at = now - 200, p = o.m.position;
@@ -382,5 +471,5 @@ const Vadim = (() => {
         o.speed = (o.speed || 0) + (step / Math.max(dt, 0.001) - (o.speed || 0)) * Math.min(1, dt * 8);
         return (o.moving = o.speed > (o.moving ? 0.5 : 1.3));
     }
-    return { create, fireStick, crumble, assemble, follow };
+    return { create, fireStick, crumble, assemble, follow, shotFx };
 })();
