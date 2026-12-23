@@ -244,8 +244,8 @@ const Game = (() => {
         lastFacing = obj.ry; faceUntil = now + 1200;
         if (!monster || !monster.visible) return;
         socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry });
-        // сервер получает yaw в прежнем формате (как угол камеры)
-        socket.emit('world:shoot', { yaw: obj.ry - Math.PI }, (result) => {
+        // сервер ждёт направление, куда смотрит персонаж
+        socket.emit('world:shoot', { yaw: obj.ry }, (result) => {
             if (result?.dead) showToast('Бобожир пока повержен.');
         });
     }
