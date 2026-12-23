@@ -13,7 +13,55 @@ const Vadim = (() => {
         });
         let spine = null, hipsBone = null;
         root.traverse((o) => { if (/Spine$/.test(o.name)) spine = o; if (/Hips$/.test(o.name)) hipsBone = o; if (o.isMesh) o.frustumCulled = false; });
-        const clean = spine.quaternion.clone(), cur = {};
+        const cur = {};
+        const find = (re) => { let b = null; root.traverse((o) => { if (re.test(o.name)) b = o; }); return b; };
+        const feet = ['Left', 'Right'].map((side) => ({ up: find(new RegExp(side + 'UpLeg$')), low: find(new RegExp(side + 'Leg$')), foot: find(new RegExp(side + 'Foot$')), plant: null, step: 1 }));
+        // кости, которые правим поверх анимации: перед каждым кадром возвращаем им значения клипа
+        const touched = [spine, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
+        const turnBone = (bone, delta) => {   // повернуть кость в мировых координатах
+            const world = bone.getWorldQuaternion(new THREE.Quaternion()).premultiply(delta);
+            bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
+            bone.updateWorldMatrix(false, true);
+        };
+        const at = (o) => o.getWorldPosition(new THREE.Vector3());
+        function legIK(f, target, rot) {
+            const S = at(f.up), E = at(f.low), H = at(f.foot);
+            const a = E.distanceTo(S), b = H.distanceTo(E), dir = target.clone().sub(S);
+            const len = Math.min(dir.length(), (a + b) * 0.999);
+            dir.normalize();
+            const x = (a * a - b * b + len * len) / (2 * len), h = Math.sqrt(Math.max(a * a - x * x, 0));
+            const knee = E.clone().sub(S);
+            knee.addScaledVector(dir, -knee.dot(dir)).normalize();
+            const E2 = S.clone().addScaledVector(dir, x).addScaledVector(knee, h);
+            turnBone(f.up, new THREE.Quaternion().setFromUnitVectors(E.sub(S).normalize(), E2.sub(S).normalize()));
+            const E3 = at(f.low);
+            turnBone(f.low, new THREE.Quaternion().setFromUnitVectors(at(f.foot).sub(E3).normalize(), S.addScaledVector(dir, len).sub(E3).normalize()));
+            turnBone(f.foot, rot.clone().multiply(f.foot.getWorldQuaternion(new THREE.Quaternion()).invert()));
+        }
+        // поворот на месте: стопа стоит на земле, пока не отстанет, затем переставляется шагом
+        function plantFeet(dt, standing) {
+            if (!standing) { feet.forEach((f) => { f.plant = null; f.step = 1; }); return; }
+            root.updateWorldMatrix(true, true);
+            feet.forEach((f) => {
+                f.home = at(f.foot); f.homeRot = f.foot.getWorldQuaternion(new THREE.Quaternion());
+                if (!f.plant || f.plant.distanceTo(f.home) > 1.2) { f.plant = f.home.clone(); f.rot = f.homeRot.clone(); f.step = 1; }
+                f.error = f.plant.distanceTo(f.home) + f.rot.angleTo(f.homeRot) * 0.25;
+            });
+            if (feet.every((f) => f.step >= 1)) {
+                const worst = feet[0].error >= feet[1].error ? feet[0] : feet[1];
+                if (worst.error > 0.13) { worst.step = 0; worst.from = worst.plant.clone(); worst.fromRot = worst.rot.clone(); }
+            }
+            feet.forEach((f) => {
+                if (f.step < 1) {
+                    f.step = Math.min(1, f.step + dt / 0.15);
+                    f.plant.lerpVectors(f.from, f.home, f.step);
+                    f.rot.copy(f.fromRot).slerp(f.homeRot, f.step);
+                }
+                const target = f.plant.clone();
+                if (f.step < 1) target.y += Math.sin(Math.PI * f.step) * 0.16;
+                legIK(f, target, f.rot);
+            });
+        }
         const play = (slot, action, once) => {
             if (cur[slot] === action) return;
             action.reset().setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity).fadeIn(0.15).play();
@@ -35,11 +83,12 @@ const Vadim = (() => {
             play('top', top[topName], topName === 'Shot_Recoil' || topName === 'Stop_Walking');
             if (startStop) { legs.Stop_Walking.time = 1.8; top.Stop_Walking.time = 1.8; }
             legs.Walk_With_Rifle.timeScale = top.Walk_With_Rifle.timeScale = 1.8;   // темп шагов под скорость игрока
-            spine.quaternion.copy(clean);
+            touched.forEach((x) => x.b.quaternion.copy(x.q));
             mixer.update(dt);
-            clean.copy(spine.quaternion);
+            touched.forEach((x) => x.q.copy(x.b.quaternion));
             // корпус целится прямо, даже когда бёдра крутятся от шага
             if (aim && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
+            plantFeet(dt, !moving && !stop);
         }
         function shoot() {
             shot = 0.7; hold = 1.2; stop = 0;
@@ -58,19 +107,27 @@ const Vadim = (() => {
         document.head.append(style);
         const el = document.createElement('div'); el.id = 'joy-fire';
         const knob = document.createElement('i'); knob.textContent = '🔥'; el.append(knob); parent.append(el);
-        let id = null, pulled = false;
+        let id = null, pulled = false, centered = true;
+        const MAGNET = 30;   // радиус притяжения к центру, px
+        const buzz = () => {
+            const haptic = window.Telegram?.WebApp?.HapticFeedback;
+            if (haptic && window.Telegram.WebApp.initData) haptic.impactOccurred('heavy'); else navigator.vibrate?.(35);
+        };
         const move = (e) => {
             if (e.pointerId !== id) return;
             const b = el.getBoundingClientRect(), R = 55;
             let dx = e.clientX - b.left - b.width / 2, dy = e.clientY - b.top - b.height / 2;
             const d = Math.hypot(dx, dy);
             if (d > R) { dx *= R / d; dy *= R / d; }
-            state.x = dx / R; state.z = dy / R; state.aiming = d > 18;
+            const inside = d < MAGNET;
+            if (inside) { dx = 0; dy = 0; if (!centered) buzz(); }
+            centered = inside;
+            state.x = dx / R; state.z = dy / R; state.aiming = !inside;
             pulled = pulled || state.aiming;
             knob.style.transform = `translate(${dx}px,${dy}px)`;
         };
         const reset = () => { id = null; state.active = state.aiming = false; state.x = state.z = 0; knob.style.transform = ''; };
-        el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (id !== null) return; id = e.pointerId; pulled = false; state.active = true; el.setPointerCapture(id); move(e); });
+        el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (id !== null) return; id = e.pointerId; pulled = false; centered = true; state.active = true; el.setPointerCapture(id); move(e); });
         el.addEventListener('pointermove', move);
         el.addEventListener('pointerup', (e) => {
             if (e.pointerId !== id) return;
