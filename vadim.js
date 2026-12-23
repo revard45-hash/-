@@ -17,7 +17,7 @@ const Vadim = (() => {
         const find = (re) => { let b = null; root.traverse((o) => { if (re.test(o.name)) b = o; }); return b; };
         const feet = ['Left', 'Right'].map((side) => ({ up: find(new RegExp(side + 'UpLeg$')), low: find(new RegExp(side + 'Leg$')), foot: find(new RegExp(side + 'Foot$')), plant: null, step: 1 }));
         // кости, которые правим поверх анимации: перед каждым кадром возвращаем им значения клипа
-        const touched = [spine, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
+        const touched = [spine, hipsBone, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
         const turnBone = (bone, delta) => {   // повернуть кость в мировых координатах
             const world = bone.getWorldQuaternion(new THREE.Quaternion()).premultiply(delta);
             bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
@@ -38,29 +38,58 @@ const Vadim = (() => {
             turnBone(f.low, new THREE.Quaternion().setFromUnitVectors(at(f.foot).sub(E3).normalize(), S.addScaledVector(dir, len).sub(E3).normalize()));
             turnBone(f.foot, rot.clone().multiply(f.foot.getWorldQuaternion(new THREE.Quaternion()).invert()));
         }
-        // поворот на месте: стопа стоит на земле, пока не отстанет, затем переставляется шагом
+        // поворот на месте: стопа стоит на земле, пока не отстанет, затем переставляется шагом по дуге
+        const UP = new THREE.Vector3(0, 1, 0), MIN_SIDE = 0.15;
+        const bodyYaw = () => { const d = new THREE.Vector3(0, 0, 1).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion())); return Math.atan2(d.x, d.z); };
+        const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
         function plantFeet(dt, standing) {
             if (!standing) { feet.forEach((f) => { f.plant = null; f.step = 1; }); return; }
             root.updateWorldMatrix(true, true);
-            feet.forEach((f) => {
-                f.home = at(f.foot); f.homeRot = f.foot.getWorldQuaternion(new THREE.Quaternion());
+            const hips = at(hipsBone), yaw = bodyYaw(), left = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+            const side = (p, i) => ((p.x - hips.x) * left.x + (p.z - hips.z) * left.z) * (i ? -1 : 1);   // >0: стопа на своей стороне
+            const keepSide = (p, i) => { const d = side(p, i); if (d < MIN_SIDE) p.addScaledVector(left, (MIN_SIDE - d) * (i ? -1 : 1)); return p; };
+            feet.forEach((f, i) => {
+                f.home = keepSide(at(f.foot), i); f.homeRot = f.foot.getWorldQuaternion(new THREE.Quaternion());
                 if (!f.plant || f.plant.distanceTo(f.home) > 1.2) { f.plant = f.home.clone(); f.rot = f.homeRot.clone(); f.step = 1; }
-                f.error = f.plant.distanceTo(f.home) + f.rot.angleTo(f.homeRot) * 0.25;
+                f.error = f.plant.distanceTo(f.home) + f.rot.angleTo(f.homeRot) * 0.3 + Math.max(0, MIN_SIDE - side(f.plant, i)) * 4;
             });
-            if (feet.every((f) => f.step >= 1)) {
-                const worst = feet[0].error >= feet[1].error ? feet[0] : feet[1];
-                if (worst.error > 0.13) { worst.step = 0; worst.from = worst.plant.clone(); worst.fromRot = worst.rot.clone(); }
-            }
-            feet.forEach((f) => {
+            const order = feet[0].error >= feet[1].error ? [0, 1] : [1, 0];
+            order.forEach((i) => {
+                const f = feet[i], other = feet[1 - i];
+                // при быстром повороте вторая нога шагает, не дожидаясь конца первого шага
+                if (f.step >= 1 && f.error > 0.11 && (other.step >= 1 || (other.step > 0.65 && f.error > 0.3))) { f.step = 0; f.from = f.plant.clone(); f.fromRot = f.rot.clone(); }
+            });
+            feet.forEach((f, i) => {
                 if (f.step < 1) {
-                    f.step = Math.min(1, f.step + dt / 0.15);
-                    f.plant.lerpVectors(f.from, f.home, f.step);
-                    f.rot.copy(f.fromRot).slerp(f.homeRot, f.step);
+                    f.step = Math.min(1, f.step + dt / 0.14);
+                    const t = f.step * f.step * (3 - 2 * f.step);
+                    const a0 = Math.atan2(f.from.x - hips.x, f.from.z - hips.z), a1 = Math.atan2(f.home.x - hips.x, f.home.z - hips.z);
+                    const r0 = Math.hypot(f.from.x - hips.x, f.from.z - hips.z), r1 = Math.hypot(f.home.x - hips.x, f.home.z - hips.z);
+                    const a = a0 + wrap(a1 - a0) * t, r = r0 + (r1 - r0) * t;
+                    f.plant.set(hips.x + Math.sin(a) * r, f.from.y + (f.home.y - f.from.y) * t, hips.z + Math.cos(a) * r);
+                    f.rot.copy(f.fromRot).slerp(f.homeRot, t);
                 }
-                const target = f.plant.clone();
-                if (f.step < 1) target.y += Math.sin(Math.PI * f.step) * 0.16;
+                const target = keepSide(f.plant.clone(), i);
+                if (f.step < 1) target.y += Math.sin(Math.PI * f.step) * 0.17;
                 legIK(f, target, f.rot);
             });
+        }
+        // ноги шагают туда, куда реально движется персонаж; корпус смотрит, куда смотрел
+        let last = null, legsYaw = 0, rel = 0, back = false;
+        function steerLegs(dt, moving) {
+            root.updateWorldMatrix(true, false);
+            const p = at(root);
+            if (last && moving && dt > 0 && Math.hypot(p.x - last.x, p.z - last.z) / dt > 0.6) rel = wrap(Math.atan2(p.x - last.x, p.z - last.z) - bodyYaw());
+            last = p;
+            back = moving && Math.abs(rel) > (back ? 1.6 : 1.95);   // назад: шаг проигрывается задом наперёд
+            const goal = moving ? Math.max(-1.3, Math.min(1.3, back ? wrap(rel - Math.PI) : rel)) : 0;
+            legsYaw += (goal - legsYaw) * (1 - Math.exp(-dt * 9));
+        }
+        function twist() {
+            if (Math.abs(legsYaw) < 0.001) return;
+            hipsBone.updateWorldMatrix(true, true);
+            turnBone(hipsBone, new THREE.Quaternion().setFromAxisAngle(UP, legsYaw));
+            turnBone(spine, new THREE.Quaternion().setFromAxisAngle(UP, -legsYaw));
         }
         const play = (slot, action, once) => {
             if (cur[slot] === action) return;
@@ -82,12 +111,14 @@ const Vadim = (() => {
             play('legs', legs[legName], legName === 'Stop_Walking');
             play('top', top[topName], topName === 'Shot_Recoil' || topName === 'Stop_Walking');
             if (startStop) { legs.Stop_Walking.time = 1.8; top.Stop_Walking.time = 1.8; }
-            legs.Walk_With_Rifle.timeScale = top.Walk_With_Rifle.timeScale = 1.8;   // темп шагов под скорость игрока
+            steerLegs(dt, moving);
+            legs.Walk_With_Rifle.timeScale = back ? -1.8 : 1.8; top.Walk_With_Rifle.timeScale = 1.8;   // темп шагов под скорость игрока
             touched.forEach((x) => x.b.quaternion.copy(x.q));
             mixer.update(dt);
             touched.forEach((x) => x.q.copy(x.b.quaternion));
             // корпус целится прямо, даже когда бёдра крутятся от шага
             if (aim && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
+            twist();
             plantFeet(dt, !moving && !stop);
         }
         function shoot() {
