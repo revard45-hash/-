@@ -39,3 +39,11 @@
     };
     screen.append(button);
     // Повторный запрос из обработчика жеста помогает мобильным клиентам, где автозапрос не сработал.
+    document.addEventListener('pointerup', (e) => {
+        if (!turnedOff && !isFull()) enter();
+    }, { capture: true, passive: true });
+    const refit = () => setTimeout(() => window.dispatchEvent(new Event('resize')), 150);
+    tg.onEvent?.('fullscreenChanged', () => { requestPending = false; refit(); });
+    tg.onEvent?.('fullscreenFailed', (event) => { requestPending = false; console.warn('Telegram fullscreen request failed:', event?.error); });
+    tg.onEvent?.('activated', () => { if (!turnedOff) enter(); });
+})();
