@@ -471,7 +471,7 @@ const Game = (() => {
         if (!m) return;
         setHp(m, 100); m.userData.anim?.revive();
         if (m === mine) { downed = false; intro = performance.now(); }
-        else others.get(d.id).snap = true;
+        else { m.visible = false; others.get(d.id).snap = true; }   // тело пропадает, потом собирается из песка на точке возрождения
     }
     const joined = new Set();   // кто только что вошёл: им проигрываем появление из песка
     function onJoined(d) { const o = others.get(d.id); if (o) o.spawn = true; else joined.add(d.id); }
