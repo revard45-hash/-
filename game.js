@@ -596,8 +596,8 @@ const Game = (() => {
         const bounds = screen.getBoundingClientRect();
         const w = bounds.width || innerWidth, h = bounds.height || innerHeight;
         const safe = (side) => parseFloat(getComputedStyle(screen).getPropertyValue(side)) || 0;
-        joy.style.left = `${58 + safe('--safe-l')}px`;
-        joy.style.top = `${h - 58 - safe('--safe-b')}px`;
+        joy.style.left = `${85 + safe('--safe-l')}px`;
+        joy.style.top = `${h - 89 - safe('--safe-b')}px`;
         joy.style.bottom = 'auto';
         joy.style.transform = 'translate(-50%, -50%)';
         joy.classList.add('visible');
@@ -611,7 +611,7 @@ const Game = (() => {
     const setStick = (e) => {
         if (!coarsePointer) return;
         const center = getJoyCenter();
-        const radius = 33;
+        const radius = 55;
         let dx = e.clientX - center.x, dy = e.clientY - center.y;
         const distance = Math.hypot(dx, dy);
         if (distance > radius) { dx *= radius / distance; dy *= radius / distance; }
@@ -634,7 +634,7 @@ const Game = (() => {
         // палец на джойстике ходьбы не участвует в управлении камерой
         if (coarsePointer && e.pointerType === 'touch' && jid === null) {
             const center = getJoyCenter();
-            if (Math.hypot(e.clientX - center.x, e.clientY - center.y) <= 60) {
+            if (Math.hypot(e.clientX - center.x, e.clientY - center.y) <= 92) {
                 jid = e.pointerId;
                 setStick(e);
                 return;
