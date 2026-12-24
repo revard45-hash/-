@@ -189,9 +189,9 @@
     <script src="GLTFLoader.js?v=1"></script>
     <script src="SkeletonUtils.js?v=1"></script>
     <script src="sections.js?v=7"></script>
-    <script src="voice.js?v=1"></script>
-    <script src="vadim.js?v=17"></script>
-    <script src="game.js?v=34"></script>
+    <script src="voice.js?v=2"></script>
+    <script src="vadim.js?v=18"></script>
+    <script src="game.js?v=35"></script>
     <script>
         (() => {
             const game = document.getElementById('screen-game'), fit = () => window.dispatchEvent(new Event('resize'));
@@ -233,7 +233,7 @@
         #screen-game #g-act { bottom: calc(10px + env(safe-area-inset-bottom)) !important; }
         #screen-game #g-shoot { bottom: calc(52px + env(safe-area-inset-bottom)) !important; }
         #screen-game #g-dig { left: 36%; right: 36%; bottom: calc(96px + env(safe-area-inset-bottom)); height: 10px; }
-        @media (pointer: coarse) { #screen-game #g-shoot { display: none !important; } }
+        #screen-game #g-shoot { display: none !important; }
     </style>
 </body>
 </html>
