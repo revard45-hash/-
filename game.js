@@ -1,5 +1,6 @@
 // 3D-мир «Бобожир-погост». Роботы и лисы: бесплатные модели (см. CREDITS.txt), текстуры рисуются кодом
 const Game = (() => {
+    const showToast = () => {};   // внутри игры всплывающих сообщений и подсказок нет
     const screen = document.getElementById('screen-game');
     const hud = document.getElementById('hud'), hint = document.getElementById('g-hint');
     const actBtn = document.getElementById('g-act'), digBar = document.getElementById('g-dig');
@@ -246,9 +247,10 @@ const Game = (() => {
         if (!dir) return cameraYaw + Math.PI;
         return Math.atan2(dir.x * Math.cos(cameraYaw) + dir.z * Math.sin(cameraYaw), -dir.x * Math.sin(cameraYaw) + dir.z * Math.cos(cameraYaw));
     }
+    let shakeAt = -1e9;
     function shootMonster(dir) {
         const now = performance.now();
-        if (!running || !mine || downed || now - lastShot < 1150) return;   // пока идёт перезарядка
+        if (!running || !mine || downed || now - lastShot < 1450) return;   // пока идёт перезарядка
         lastShot = now;
         obj.ry = aimFacing(dir);
         // помощь прицеливания: если Бобожир почти на линии огня, доворачиваем на него
@@ -258,7 +260,16 @@ const Game = (() => {
             if (Math.abs(off) < 0.6 && Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z) < 28) obj.ry = to;
         }
         mine.rotation.y = obj.ry;
+        mine.userData.yaw = obj.ry; mine.userData.glb && (mine.userData.glb.rotation.y = -0.22);
         mine.userData.anim?.shoot();
+        const from = mine.userData.anim?.muzzle() || new THREE.Vector3(obj.x, 1.9, obj.z);
+        const ahead = new THREE.Vector3(Math.sin(obj.ry), 0, Math.cos(obj.ry));
+        const dx = monster ? monster.position.x - obj.x : 0, dz = monster ? monster.position.z - obj.z : 0, far = Math.hypot(dx, dz);
+        const hit = !!monster?.visible && far <= 28 && (dx * ahead.x + dz * ahead.z) / (far || 1) >= 0.88;
+        Vadim.shotFx(scene, from, hit ? new THREE.Vector3(monster.position.x, 1.9, monster.position.z) : new THREE.Vector3(obj.x + ahead.x * 22, from.y, obj.z + ahead.z * 22), hit);
+        shakeAt = now;
+        const haptic = window.Telegram?.WebApp?.initData && window.Telegram.WebApp.HapticFeedback;
+        if (haptic) haptic.impactOccurred('heavy'); else navigator.vibrate?.(70);
         lastFacing = obj.ry; faceUntil = now + 1200;
         socket.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: 1 });
         // сервер ждёт направление, куда смотрит персонаж
@@ -272,13 +283,11 @@ const Game = (() => {
             ? new THREE.Vector3(d.monsterX, 1.9, d.monsterZ)
             : new THREE.Vector3(d.x + Math.sin(d.yaw) * 22, 1.9, d.z + Math.cos(d.yaw) * 22);
         const own = d.shooter === tgUser?.id;
-        if (!own) others.get(d.shooter)?.m.userData.anim?.shoot();
-        // даём стрелку вскинуть ружьё и пускаем заряд из дула
-        setTimeout(() => {
-            if (!running) return;
-            const from = modelOf(d.shooter)?.userData.anim?.muzzle() || new THREE.Vector3(d.x, 1.9, d.z);
-            Vadim.shotFx(scene, from, end, !!d.hit);
-        }, own ? 30 : 140);
+        if (!own) {
+            const model = others.get(d.shooter)?.m;
+            model?.userData.anim?.shoot();
+            Vadim.shotFx(scene, model?.userData.anim?.muzzle() || new THREE.Vector3(d.x, 1.9, d.z), end, !!d.hit);
+        }
         if (d.shooter !== tgUser?.id) return;
         if (!d.hit && monster?.visible) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
         else if (d.killed) showToast('Бобожир повержен! Он вернётся через 5 секунд.');
@@ -535,6 +544,8 @@ const Game = (() => {
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
+        const jolt = 1 - (now - shakeAt) / 220;
+        if (jolt > 0) { camera.position.x += (Math.random() - 0.5) * 0.3 * jolt; camera.position.y += (Math.random() - 0.5) * 0.3 * jolt; }
         if (intro) {
             if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
             // камера висит над персонажем и опускается к нему без поворота; темнота — тот же туман игры
@@ -584,8 +595,9 @@ const Game = (() => {
         if (!coarsePointer) { joy.classList.remove('visible'); return; }
         const bounds = screen.getBoundingClientRect();
         const w = bounds.width || innerWidth, h = bounds.height || innerHeight;
-        joy.style.left = `${Math.max(82, Math.min(w - 82, w * 0.18))}px`;
-        joy.style.top = `${h - Math.max(165, Math.min(195, h * 0.2))}px`;
+        const safe = (side) => parseFloat(getComputedStyle(screen).getPropertyValue(side)) || 0;
+        joy.style.left = `${58 + safe('--safe-l')}px`;
+        joy.style.top = `${h - 58 - safe('--safe-b')}px`;
         joy.style.bottom = 'auto';
         joy.style.transform = 'translate(-50%, -50%)';
         joy.classList.add('visible');
@@ -599,7 +611,7 @@ const Game = (() => {
     const setStick = (e) => {
         if (!coarsePointer) return;
         const center = getJoyCenter();
-        const radius = 55;
+        const radius = 33;
         let dx = e.clientX - center.x, dy = e.clientY - center.y;
         const distance = Math.hypot(dx, dy);
         if (distance > radius) { dx *= radius / distance; dy *= radius / distance; }
@@ -622,7 +634,7 @@ const Game = (() => {
         // палец на джойстике ходьбы не участвует в управлении камерой
         if (coarsePointer && e.pointerType === 'touch' && jid === null) {
             const center = getJoyCenter();
-            if (Math.hypot(e.clientX - center.x, e.clientY - center.y) <= 92) {
+            if (Math.hypot(e.clientX - center.x, e.clientY - center.y) <= 60) {
                 jid = e.pointerId;
                 setStick(e);
                 return;
