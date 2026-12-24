@@ -102,10 +102,10 @@ const Vadim = (() => {
         function reload(dt) {
             since += dt;
             if (forend) forend.position.z = 0;
-            if (since > 1.15) return;
+            if (since > 1.45) return;
             const kick = ramp(since, 0, 0.05) * (1 - ramp(since, 0.08, 0.38));
-            const raise = ramp(since, 0.28, 0.48) * (1 - ramp(since, 0.88, 1.12));
-            const pump = ramp(since, 0.5, 0.62) * (1 - ramp(since, 0.68, 0.82));
+            const raise = ramp(since, 0.6, 0.8) * (1 - ramp(since, 1.18, 1.42));
+            const pump = ramp(since, 0.82, 0.94) * (1 - ramp(since, 1.0, 1.14));
             root.updateWorldMatrix(true, true);
             const yaw = bodyYaw(), side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), ahead = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
             const q = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle);
@@ -124,11 +124,17 @@ const Vadim = (() => {
         }
         const play = (slot, action, once) => {
             if (cur[slot] === action) return;
+            if (instant) {   // в момент выстрела поза прицеливания нужна сразу
+                if (cur[slot]) cur[slot].stop();
+                action.reset().setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity).play();
+                action.clampWhenFinished = !!once; cur[slot] = action; return;
+            }
             action.reset().setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity).fadeIn(0.15).play();
             action.clampWhenFinished = !!once;
             if (cur[slot]) cur[slot].fadeOut(0.15);
             cur[slot] = action;
         };
+        let instant = false;
         let shot = 0, hold = 0, stop = 0, wasAimWalk = false;
         // ранение: рывок корпуса и головы поверх любой позы, руки остаются на дробовике
         const flinch = {};
@@ -164,12 +170,12 @@ const Vadim = (() => {
                 return;
             }
             shot = Math.max(0, shot - dt); hold = Math.max(0, hold - dt); stop = Math.max(0, stop - dt);
-            const aim = aiming || hold > 0;
+            const aim = aiming || hold > 0 || shot > 0;
             if (wasAimWalk && !moving && aim) stop = 0.9;   // остановка из прицельной ходьбы
             if (moving || !aim) stop = 0;
             wasAimWalk = moving && aim;
             const legName = moving ? 'Walk_With_Rifle' : stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : 'Rifle_Idle';
-            const topName = shot ? 'Shot_Recoil' : stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : moving ? 'Walk_With_Rifle' : 'Rifle_Idle';
+            const topName = stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : moving ? 'Walk_With_Rifle' : 'Rifle_Idle';
             const startStop = stop > 0 && cur.legs !== legs.Stop_Walking;
             play('legs', legs[legName], legName === 'Stop_Walking');
             play('top', top[topName], topName === 'Shot_Recoil' || topName === 'Stop_Walking');
@@ -186,8 +192,11 @@ const Vadim = (() => {
             reload(dt);
         }
         function shoot() {
-            shot = 0.7; hold = 1.7; stop = 0; since = 0;
-            if (cur.top === top.Shot_Recoil) cur.top.reset().play();
+            shot = 0.7; hold = 2.0; stop = 0; since = 0;
+            if (dead) return;
+            instant = true; mixer.stopAllAction(); delete cur.legs; delete cur.top;
+            update(0, walking, true);   // ствол поднят до вспышки
+            instant = false;
         }
         update(0, false, false);
         const muzzle = () => (gun ? (root.updateWorldMatrix(true, true), gun.localToWorld(new THREE.Vector3(0, 0.083, 0.565))) : null);
@@ -199,19 +208,19 @@ const Vadim = (() => {
     function fireStick(parent, onFire) {
         const state = { active: false, aiming: false, x: 0, z: 0 };
         const style = document.createElement('style');
-        style.textContent = '#joy-fire{position:absolute;right:20px;bottom:calc(95px + env(safe-area-inset-bottom));width:130px;height:130px;border-radius:50%;border:3px ridge #c60;background:rgba(60,20,0,.4);display:none;align-items:center;justify-content:center;touch-action:none;z-index:6}#joy-fire i{width:60px;height:60px;border-radius:50%;background:rgba(255,140,40,.75);pointer-events:none;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:28px}@media (pointer:coarse){#joy-fire{display:flex}#g-shoot{display:none!important}#g-act{bottom:calc(240px + env(safe-area-inset-bottom))!important}}';
+        style.textContent = '#joy-fire{position:absolute;right:calc(10px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));width:78px;height:78px;border-radius:50%;border:3px ridge #c60;background:rgba(60,20,0,.4);display:none;align-items:center;justify-content:center;touch-action:none;z-index:6}#joy-fire i{width:36px;height:36px;border-radius:50%;background:rgba(255,140,40,.75);pointer-events:none;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:28px}@media (pointer:coarse){#joy-fire{display:flex}#g-shoot{display:none!important}}';
         document.head.append(style);
         const el = document.createElement('div'); el.id = 'joy-fire';
-        const knob = document.createElement('i'); knob.textContent = '🔥'; el.append(knob); parent.append(el);
+        const knob = document.createElement('i'); knob.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 1v6M12 17v6M1 12h6M17 12h6"/></svg>'; el.append(knob); parent.append(el);
         let id = null, pulled = false, centered = true;
-        const MAGNET = 30;   // радиус притяжения к центру, px
+        const MAGNET = 18;   // радиус притяжения к центру, px
         const buzz = () => {
             const haptic = window.Telegram?.WebApp?.HapticFeedback;
             if (haptic && window.Telegram.WebApp.initData) haptic.impactOccurred('heavy'); else navigator.vibrate?.(35);
         };
         const move = (e) => {
             if (e.pointerId !== id) return;
-            const b = el.getBoundingClientRect(), R = 55;
+            const b = el.getBoundingClientRect(), R = 33;
             let dx = e.clientX - b.left - b.width / 2, dy = e.clientY - b.top - b.height / 2;
             const d = Math.hypot(dx, dy);
             if (d > R) { dx *= R / d; dy *= R / d; }
