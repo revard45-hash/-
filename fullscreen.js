@@ -9,8 +9,17 @@
     const isFull = () => !!tg?.isFullscreen;
     const top = (px) => `top:calc(${px}px + max(env(safe-area-inset-top), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px))`;
     const style = document.createElement('style');
-    style.textContent = `#hud{${top(10)}}#g-hint{${top(48)}}#g-exit{${top(56)}}#g-shader-toggle{${top(82)}}#g-full{position:absolute;right:10px;${top(108)};width:44px;height:44px;font-size:22px;background:#200;color:#fff;border:3px outset #888;z-index:6}`;
+    style.textContent = `#g-exit{${top(6)}}#g-shader-toggle{${top(82)}}#g-full{position:absolute;right:10px;${top(56)};width:44px;height:44px;font-size:22px;background:#200;color:#fff;border:3px outset #888;z-index:6}`;
     document.head.append(style);
+    const inTelegram = !!tg && (!!tg.initData || (tg.platform || 'unknown') !== 'unknown');
+    // обычный браузер на телефоне: только здесь нужна кнопка полного экрана
+    const root = document.documentElement;
+    if (!inTelegram && root.requestFullscreen && matchMedia('(pointer: coarse)').matches) {
+        const button = document.createElement('button');
+        button.id = 'g-full'; button.type = 'button'; button.textContent = '⛶'; button.title = 'Полный экран';
+        button.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen()).catch(() => {});
+        screen.append(button);
+    }
     if (!mobileTelegram) {
         // на ПК ссылка с mode=fullscreen тоже разворачивает окно, поэтому сразу выходим
         if (tg?.initData && tg.exitFullscreen) {
@@ -24,7 +33,7 @@
     try { tg.ready?.(); tg.expand?.(); } catch (_) {}
     if (!tgOk) return; // Старый мобильный Telegram разворачиваем на максимальную высоту через expand().
 
-    let turnedOff = false;   // игрок сам вышел из полного экрана
+    const turnedOff = false;
     let requestPending = false;
     const enter = () => {
         if (isFull() || requestPending) return;
@@ -40,13 +49,6 @@
     // Открываем Mini App сразу; если Telegram отклонит запрос, повторяем его при касании.
     enter();
 
-    const button = document.createElement('button');
-    button.id = 'g-full'; button.type = 'button'; button.textContent = '⛶'; button.title = 'Полный экран';
-    button.onclick = () => {
-        turnedOff = isFull();
-        if (!turnedOff) enter(); else tg.exitFullscreen?.();
-    };
-    screen.append(button);
     // Повторный запрос из обработчика жеста помогает мобильным клиентам, где автозапрос не сработал.
     document.addEventListener('pointerup', (e) => {
         if (!turnedOff && !isFull()) enter();
