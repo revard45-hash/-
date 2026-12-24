@@ -170,7 +170,7 @@
         <button id="g-shoot" class="old-btn" type="button">СТРЕЛЯТЬ</button>
         <div id="g-dig"><i></i></div>
         <button class="old-btn" id="g-act"></button>
-        <div id="joy"><i><svg viewBox="0 0 24 24" width="33" height="33" fill="#fff"><path d="M7 2h7v10l6 3c1.5.7 2 1.8 2 3v1H7z"/><path d="M7 20.5h15V22H7z"/></svg></i></div>
+        <div id="joy"><i><svg viewBox="0 0 24 24" width="24" height="24" fill="#fff"><path d="M7 2h7v10l6 3c1.5.7 2 1.8 2 3v1H7z"/><path d="M7 20.5h15V22H7z"/></svg></i></div>
     </div>
     <nav id="tabs">
         <button data-screen="screen-list" class="on">☎ Связь</button>
@@ -189,8 +189,8 @@
     <script src="GLTFLoader.js?v=1"></script>
     <script src="SkeletonUtils.js?v=1"></script>
     <script src="sections.js?v=7"></script>
-    <script src="vadim.js?v=14"></script>
-    <script src="game.js?v=31"></script>
+    <script src="vadim.js?v=15"></script>
+    <script src="game.js?v=32"></script>
     <script>
         (() => {
             const game = document.getElementById('screen-game'), fit = () => window.dispatchEvent(new Event('resize'));
@@ -226,8 +226,8 @@
     <style>
         #screen-game { --safe-l: env(safe-area-inset-left, 0px); --safe-b: env(safe-area-inset-bottom, 0px); }
         #hud, #g-hint { display: none !important; }
-        #joy { width: 128px !important; height: 128px !important; }
-        #joy i { width: 51px !important; height: 51px !important; display: flex; align-items: center; justify-content: center; }
+        #joy { width: 90px !important; height: 90px !important; }
+        #joy i { width: 36px !important; height: 36px !important; display: flex; align-items: center; justify-content: center; }
         #screen-game #g-act, #screen-game #g-shoot { left: 50% !important; right: auto !important; transform: translateX(-50%); width: auto !important; min-width: 0; max-width: 46%; margin: 0; padding: 7px 14px; font-size: 13px; z-index: 7; }
         #screen-game #g-act { bottom: calc(10px + env(safe-area-inset-bottom)) !important; }
         #screen-game #g-shoot { bottom: calc(52px + env(safe-area-inset-bottom)) !important; }
