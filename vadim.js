@@ -22,7 +22,8 @@ const Vadim = (() => {
         const feet = ['Left', 'Right'].map((side) => ({ up: find(new RegExp(side + 'UpLeg$')), low: find(new RegExp(side + 'Leg$')), foot: find(new RegExp(side + 'Foot$')), plant: null, step: 1 }));
         // кости, которые правим поверх анимации: перед каждым кадром возвращаем им значения клипа
         const armR = find(/RightArm$/), left = { up: find(/LeftArm$/), low: find(/LeftForeArm$/), foot: find(/LeftHand$/) };
-        const touched = [spine, hipsBone, armR, left.up, left.low, left.foot, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
+        const headBone = find(/Head$/), hipsRest = hipsBone.position.clone();
+        const touched = [spine, headBone, hipsBone, armR, left.up, left.low, left.foot, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
         const turnBone = (bone, delta) => {   // повернуть кость в мировых координатах
             const world = bone.getWorldQuaternion(new THREE.Quaternion()).premultiply(delta);
             bone.quaternion.copy(bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(world));
@@ -146,14 +147,45 @@ const Vadim = (() => {
             flinch[name].setLoop(THREE.LoopOnce, 1);
         });
         let dead = false;
+        // back: назад(+)/вперёд(-), twist: разворот плеч, roll: крен, head/tilt: голова, dip: присед
+        const HITS = [
+            { back: 0.38, twist: 0, roll: 0, head: 0.3, tilt: 0, dip: 0.07, time: 0.55 },       // в грудь
+            { back: 0.12, twist: 0.55, roll: -0.14, head: 0.1, tilt: 0.2, dip: 0.04, time: 0.6 },    // в левое плечо
+            { back: 0.12, twist: -0.55, roll: 0.14, head: 0.1, tilt: -0.2, dip: 0.04, time: 0.6 },   // в правое плечо
+            { back: -0.5, twist: 0, roll: 0.06, head: -0.3, tilt: 0, dip: 0.22, time: 0.85 },        // в живот
+            { back: 0.14, twist: 0.12, roll: 0, head: 0.75, tilt: 0.35, dip: 0.02, time: 0.5 },      // в голову
+        ];
+        let proc = null, procT = 0, lastHit = -1;
         function hurt() {
             if (dead) return;
+            // пять своих реакций и клип из Mixamo, без повторов подряд
+            let n;
+            do { n = Math.floor(Math.random() * 6); } while (n === lastHit);
+            lastHit = n;
             const action = flinch[walking ? 'Hit_Walk' : 'Hit_Stand'];
-            if (action) action.reset().play();
+            if (n === 5 && action) { action.reset().play(); proc = null; } else { proc = HITS[n % 5]; procT = 0; }
+        }
+        const envelope = () => { const x = procT / proc.time; return x < 0.14 ? Math.sin((x / 0.14) * Math.PI / 2) : Math.pow(1 - (x - 0.14) / 0.86, 2); };
+        function bendBody() {
+            const k = envelope(), yaw = bodyYaw();
+            const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), ahead = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+            const q = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle * k);
+            root.updateWorldMatrix(true, true);
+            turnBone(spine, q(side, -proc.back).premultiply(q(UP, proc.twist)).premultiply(q(ahead, proc.roll)));
+            turnBone(headBone, q(side, -proc.head).premultiply(q(ahead, proc.tilt)));
+        }
+        function buckle() {   // колени подгибаются, стопы остаются на месте
+            const k = envelope();
+            root.updateWorldMatrix(true, true);
+            const keep = feet.map((f) => ({ p: at(f.foot), r: f.foot.getWorldQuaternion(new THREE.Quaternion()) }));
+            const p = at(hipsBone); p.y -= proc.dip * k;
+            hipsBone.position.copy(hipsBone.parent.worldToLocal(p));
+            hipsBone.updateWorldMatrix(false, true);
+            feet.forEach((f, i) => legIK(f, keep[i].p, keep[i].r));
         }
         function die(name) {
             if (dead || !legs[name]) return;
-            dead = true; since = 9; shot = hold = stop = 0; legsYaw = 0;
+            dead = true; proc = null; since = 9; shot = hold = stop = 0; legsYaw = 0;
             if (forend) forend.position.z = 0;
             Object.values(flinch).forEach((a) => a.stop());
             feet.forEach((f) => { f.plant = null; f.step = 1; });
@@ -165,8 +197,10 @@ const Vadim = (() => {
             walking = moving;
             if (dead) {
                 touched.forEach((x) => x.b.quaternion.copy(x.q));
+                hipsBone.position.copy(hipsRest);
                 mixer.update(dt);
                 touched.forEach((x) => x.q.copy(x.b.quaternion));
+                hipsRest.copy(hipsBone.position);
                 return;
             }
             shot = Math.max(0, shot - dt); hold = Math.max(0, hold - dt); stop = Math.max(0, stop - dt);
@@ -183,12 +217,17 @@ const Vadim = (() => {
             steerLegs(dt, moving);
             legs.Walk_With_Rifle.timeScale = back ? -1.8 : 1.8; top.Walk_With_Rifle.timeScale = 1.8;   // темп шагов под скорость игрока
             touched.forEach((x) => x.b.quaternion.copy(x.q));
+                hipsBone.position.copy(hipsRest);
             mixer.update(dt);
             touched.forEach((x) => x.q.copy(x.b.quaternion));
+                hipsRest.copy(hipsBone.position);
             // корпус целится прямо, даже когда бёдра крутятся от шага
             if (aim && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
             twist();
+            if (proc && (procT += dt) >= proc.time) proc = null;
+            if (proc) bendBody();
             plantFeet(dt, !moving && !stop);
+            if (proc && !moving) buckle();
             reload(dt);
         }
         function shoot() {
