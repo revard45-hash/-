@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://gig-terminology-butler-recorder.trycloudflare.com';
+const SERVER_URL = 'wss://outreach-usc-bizarre-positioning.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
