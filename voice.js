@@ -10,6 +10,12 @@
     };
 
     const screen = document.getElementById('screen-game'), voices = new Map();
+    const loud = new Map();   // кто сейчас говорит и насколько громко
+    const hear = (id, ints) => {
+        let sum = 0;
+        for (let i = 0; i < ints.length; i += 8) sum += (ints[i] / 32768) ** 2;
+        loud.set(id, { v: Math.min(1, Math.sqrt(sum / (ints.length / 8)) * 9), t: performance.now() });
+    };
     let ctx = null, node = null, sock = null, on = false, busy = false;
     const audio = () => {
         ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
@@ -18,7 +24,9 @@
     };
     function play({ id, pcm }) {
         if (!ctx || !document.body.classList.contains('in-game')) return;
-        const ints = new Int16Array(pcm), buf = ctx.createBuffer(1, ints.length, 16000), ch = buf.getChannelData(0);
+        const ints = new Int16Array(pcm);
+        hear(id, ints);
+        const buf = ctx.createBuffer(1, ints.length, 16000), ch = buf.getChannelData(0);
         for (let i = 0; i < ints.length; i++) ch[i] = ints[i] / 32768;
         let at = voices.get(id) || 0;
         if (at < ctx.currentTime) at = ctx.currentTime + 0.12;
@@ -36,7 +44,7 @@
         node = new AudioWorkletNode(c, 'pcm');
         mute.gain.value = 0;
         source.connect(node); node.connect(mute); mute.connect(c.destination);
-        node.port.onmessage = (e) => { if (on && sock?.connected && document.body.classList.contains('in-game')) sock.volatile.emit('world:voice', e.data); };
+        node.port.onmessage = (e) => { if (on) hear('me', new Int16Array(e.data)); if (on && sock?.connected && document.body.classList.contains('in-game')) sock.volatile.emit('world:voice', e.data); };
     }
 
     const style = document.createElement('style');
@@ -55,8 +63,12 @@
         } catch (e) { console.warn('mic', e); window.showToast?.('Нет доступа к микрофону'); }
         busy = false;
         button.classList.toggle('off', !on);
+        sock?.emit('world:mic', { on });
     };
     screen.append(button);
     screen.addEventListener('pointerdown', audio);   // без касания браузер не даёт воспроизводить звук
-    window.Voice = { attach(socket) { if (sock === socket) return; sock = socket; socket.on('world:voice', play); } };
+    window.Voice = {
+        get on() { return on; },
+        level(id) { const x = loud.get(id); return x && performance.now() - x.t < 220 && x.v > 0.06 ? x.v : 0; },
+        attach(socket) { if (sock === socket) return; sock = socket; socket.on('world:voice', play); } };
 })();
