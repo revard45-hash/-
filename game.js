@@ -633,6 +633,11 @@ const Game = (() => {
         resize();
     });
     const canvas = document.getElementById('gl');
+    canvas.addEventListener('mousedown', (e) => {
+        if (e.button === 0) shootMonster();
+        if (e.button === 2) mouseAim = true;
+    });
+    addEventListener('mouseup', (e) => { if (e.button === 2) mouseAim = false; });
     const coarsePointer = matchMedia('(pointer: coarse)').matches;
     const positionJoystick = () => {
         if (!coarsePointer) { joy.classList.remove('visible'); return; }
@@ -672,7 +677,7 @@ const Game = (() => {
     canvas.addEventListener('pointerdown', (e) => {
         if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
         if (e.pointerType === 'mouse') mouseAim = !!(e.buttons & 2);
-        e.preventDefault();
+        if (e.pointerType !== 'mouse') e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         // палец на джойстике ходьбы не участвует в управлении камерой
         if (coarsePointer && e.pointerType === 'touch' && jid === null) {
@@ -698,7 +703,6 @@ const Game = (() => {
         if (!point) return;
         if (e.pointerType === 'mouse') {
             mouseAim = !!(e.buttons & 2);
-            if (e.button === 2 && !(e.buttons & 2)) shootMonster();   // отпустил ПКМ при зажатой левой
         }
         point.x = e.clientX; point.y = e.clientY;
         if (activePointers.size >= 2) {
@@ -717,10 +721,7 @@ const Game = (() => {
     });
     const endPointerGesture = (e) => {
         if (jid === e.pointerId) { stopStick(); return; }
-        if (e.pointerType === 'mouse') {
-            if (e.type === 'pointerup' && e.button === 2) shootMonster();   // выстрел при отпускании ПКМ
-            mouseAim = false;
-        }
+        if (e.type === 'pointercancel' && e.pointerType === 'mouse') mouseAim = false;
         activePointers.delete(e.pointerId);
         if (cameraDrag?.id === e.pointerId) cameraDrag = null;
         if (activePointers.size < 2) pinchStartDistance = 0;
