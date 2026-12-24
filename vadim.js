@@ -208,19 +208,19 @@ const Vadim = (() => {
     function fireStick(parent, onFire) {
         const state = { active: false, aiming: false, x: 0, z: 0 };
         const style = document.createElement('style');
-        style.textContent = '#joy-fire{position:absolute;right:calc(13px + env(safe-area-inset-right));bottom:calc(13px + env(safe-area-inset-bottom));width:90px;height:90px;border-radius:50%;border:3px ridge #c60;background:rgba(60,20,0,.4);display:none;align-items:center;justify-content:center;touch-action:none;z-index:6}#joy-fire i{width:36px;height:36px;border-radius:50%;background:rgba(255,140,40,.75);pointer-events:none;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:28px}@media (pointer:coarse){#joy-fire{display:flex}#g-shoot{display:none!important}}';
+        style.textContent = '#joy-fire{position:absolute;right:calc(13px + env(safe-area-inset-right));bottom:calc(13px + env(safe-area-inset-bottom));width:150px;height:150px;border-radius:50%;border:3px ridge #c60;background:rgba(60,20,0,.4);display:none;align-items:center;justify-content:center;touch-action:none;z-index:6}#joy-fire i{width:60px;height:60px;border-radius:50%;background:rgba(255,140,40,.75);pointer-events:none;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:28px}@media (pointer:coarse){#joy-fire{display:flex}#g-shoot{display:none!important}}';
         document.head.append(style);
         const el = document.createElement('div'); el.id = 'joy-fire';
-        const knob = document.createElement('i'); knob.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 1v6M12 17v6M1 12h6M17 12h6"/></svg>'; el.append(knob); parent.append(el);
+        const knob = document.createElement('i'); knob.innerHTML = '<svg viewBox="0 0 24 24" width="42" height="42" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 1v6M12 17v6M1 12h6M17 12h6"/></svg>'; el.append(knob); parent.append(el);
         let id = null, pulled = false, centered = true;
-        const MAGNET = 18;   // радиус притяжения к центру, px
+        const MAGNET = 30;   // радиус притяжения к центру, px
         const buzz = () => {
             const haptic = window.Telegram?.WebApp?.HapticFeedback;
             if (haptic && window.Telegram.WebApp.initData) haptic.impactOccurred('heavy'); else navigator.vibrate?.(35);
         };
         const move = (e) => {
             if (e.pointerId !== id) return;
-            const b = el.getBoundingClientRect(), R = 33;
+            const b = el.getBoundingClientRect(), R = 55;
             let dx = e.clientX - b.left - b.width / 2, dy = e.clientY - b.top - b.height / 2;
             const d = Math.hypot(dx, dy);
             if (d > R) { dx *= R / d; dy *= R / d; }
