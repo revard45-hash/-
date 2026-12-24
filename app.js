@@ -64,11 +64,11 @@ async function startMic() {
     if (micStream) return true;
     try {
         initAudioContext();
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        const stream = await window.getMic();
         workletReady = workletReady || audioContext.audioWorklet.addModule('pcm-worklet.js?v=1');
         await workletReady;
         // пока ждали разрешение, звонок могли отменить
-        if (!currentCall || micStream) { stream.getTracks().forEach(t => t.stop()); return !!micStream; }
+        if (!currentCall || micStream) return !!micStream;
         micStream = stream;
         const source = audioContext.createMediaStreamSource(stream);
         const node = new AudioWorkletNode(audioContext, 'pcm');
@@ -91,7 +91,7 @@ async function startMic() {
 
 function stopAudio() {
     if (micNodes) { micNodes[1].port.onmessage = null; micNodes.forEach(n => n.disconnect()); micNodes = null; }
-    if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+    micStream = null;   // поток не останавливаем, чтобы не спрашивать разрешение снова
     playing.forEach(s => { try { s.stop(); } catch (_) {} });
     playing = []; playAt = 0;
     if ('speechSynthesis' in window) speechSynthesis.cancel();
