@@ -259,6 +259,12 @@ const Game = (() => {
             const off = Math.atan2(Math.sin(to - obj.ry), Math.cos(to - obj.ry));
             if (Math.abs(off) < 0.6 && Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z) < 28) obj.ry = to;
         }
+        const targets = [...others.values()].filter((o) => (o.m.userData.hp ?? 100) > 0).map((o) => o.m.position);
+        let bestOff = 0.2;
+        for (const q of targets) {
+            const to = Math.atan2(q.x - obj.x, q.z - obj.z), off = Math.abs(Math.atan2(Math.sin(to - obj.ry), Math.cos(to - obj.ry)));
+            if (off < bestOff && Math.hypot(q.x - obj.x, q.z - obj.z) < 28) { bestOff = off; obj.ry = to; }
+        }
         mine.rotation.y = obj.ry;
         mine.userData.yaw = obj.ry; mine.userData.glb && (mine.userData.glb.rotation.y = -0.22);
         mine.userData.anim?.shoot();
@@ -266,7 +272,12 @@ const Game = (() => {
         const ahead = new THREE.Vector3(Math.sin(obj.ry), 0, Math.cos(obj.ry));
         const dx = monster ? monster.position.x - obj.x : 0, dz = monster ? monster.position.z - obj.z : 0, far = Math.hypot(dx, dz);
         const hit = !!monster?.visible && far <= 28 && (dx * ahead.x + dz * ahead.z) / (far || 1) >= 0.88;
-        Vadim.shotFx(scene, from, hit ? new THREE.Vector3(monster.position.x, 1.9, monster.position.z) : new THREE.Vector3(obj.x + ahead.x * 22, from.y, obj.z + ahead.z * 22), hit);
+        let victim = null, near = hit ? far : 28;
+        for (const q of targets) {
+            const qx = q.x - obj.x, qz = q.z - obj.z, along = qx * ahead.x + qz * ahead.z;
+            if (along > 0 && along <= near && Math.abs(qx * ahead.z - qz * ahead.x) < 0.9) { victim = q; near = along; }
+        }
+        Vadim.shotFx(scene, from, victim ? new THREE.Vector3(victim.x, 1.6, victim.z) : hit ? new THREE.Vector3(monster.position.x, 1.9, monster.position.z) : new THREE.Vector3(obj.x + ahead.x * 22, from.y, obj.z + ahead.z * 22), hit || !!victim);
         shakeAt = now;
         const haptic = window.Telegram?.WebApp?.initData && window.Telegram.WebApp.HapticFeedback;
         if (haptic) haptic.impactOccurred('heavy'); else navigator.vibrate?.(70);
@@ -279,7 +290,7 @@ const Game = (() => {
     }
     function onMonsterShot(d) {
         if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.z) || !Number.isFinite(d.yaw)) return;
-        const end = d.hit
+        const end = Number.isFinite(d.tx) ? new THREE.Vector3(d.tx, 1.7, d.tz) : d.hit
             ? new THREE.Vector3(d.monsterX, 1.9, d.monsterZ)
             : new THREE.Vector3(d.x + Math.sin(d.yaw) * 22, 1.9, d.z + Math.cos(d.yaw) * 22);
         const own = d.shooter === tgUser?.id;
@@ -419,7 +430,8 @@ const Game = (() => {
     // ---------- сеть ----------
     let downed = false;   // свой персонаж убит
     const modelOf = (id) => (id === tgUser?.id ? mine : others.get(id)?.m);
-    function onHurt(d) { const m = modelOf(d.id); if (!m) return; setHp(m, d.hp); m.userData.anim?.hurt(); }
+    function onHurt(d) { const m = modelOf(d.id); if (!m) return; setHp(m, d.hp); m.userData.anim?.hurt();
+        if (m === mine) { shakeAt = performance.now(); navigator.vibrate?.(120); window.Telegram?.WebApp?.initData && window.Telegram.WebApp.HapticFeedback?.notificationOccurred('error'); } }
     function onDied(d) {
         const m = modelOf(d.id);
         if (!m) return;
@@ -707,6 +719,7 @@ const Game = (() => {
         positionJoystick();
         if (cleanView) document.body.classList.add('game-clean-view');
         if (!T) makeTextures();
+        window.Voice?.attach(socket);
         socket.emit('world:join', null, (init) => {
             gameLoadingText.textContent = 'Загружаем 3D-модели…';
             (world ? Promise.resolve() : loadModels()).then(() => {
