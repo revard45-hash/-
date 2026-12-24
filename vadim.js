@@ -156,8 +156,13 @@ const Vadim = (() => {
             { back: 0.14, twist: 0.12, roll: 0, head: 0.75, tilt: 0.35, dip: 0.02, time: 0.5 },      // в голову
         ];
         let proc = null, procT = 0, lastHit = -1;
-        function hurt() {
+        function hurt(yaw) {
             if (dead) return;
+            if (Number.isFinite(yaw)) {   // пуля: удар по направлению полёта с отдачей и раскачиванием
+                Object.values(flinch).forEach((a) => a.stop());
+                proc = { impact: true, dir: yaw, time: 0.9, twist: Math.random() < 0.5 ? -0.35 : 0.35 }; procT = 0;
+                return;
+            }
             // пять своих реакций и клип из Mixamo, без повторов подряд
             let n;
             do { n = Math.floor(Math.random() * 6); } while (n === lastHit);
@@ -165,12 +170,20 @@ const Vadim = (() => {
             const action = flinch[walking ? 'Hit_Walk' : 'Hit_Stand'];
             if (n === 5 && action) { action.reset().play(); proc = null; } else { proc = HITS[n % 5]; procT = 0; }
         }
-        const envelope = () => { const x = procT / proc.time; return x < 0.14 ? Math.sin((x / 0.14) * Math.PI / 2) : Math.pow(1 - (x - 0.14) / 0.86, 2); };
+        const envelope = () => { const x = procT / proc.time;
+            if (proc.impact) return x < 0.08 ? x / 0.08 : Math.exp(-4.2 * (x - 0.08)) * Math.cos(8.5 * (x - 0.08)) * (1 - x * x);
+            return x < 0.14 ? Math.sin((x / 0.14) * Math.PI / 2) : Math.pow(1 - (x - 0.14) / 0.86, 2); };
         function bendBody() {
             const k = envelope(), yaw = bodyYaw();
             const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), ahead = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
             const q = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle * k);
             root.updateWorldMatrix(true, true);
+            if (proc.impact) {
+                const axis = new THREE.Vector3(Math.cos(proc.dir), 0, -Math.sin(proc.dir));   // наклон в сторону полёта пули
+                turnBone(spine, q(axis, 0.62).premultiply(q(UP, proc.twist)));
+                turnBone(headBone, q(axis, 0.5));
+                return;
+            }
             turnBone(spine, q(side, -proc.back).premultiply(q(UP, proc.twist)).premultiply(q(ahead, proc.roll)));
             turnBone(headBone, q(side, -proc.head).premultiply(q(ahead, proc.tilt)));
         }
@@ -178,7 +191,9 @@ const Vadim = (() => {
             const k = envelope();
             root.updateWorldMatrix(true, true);
             const keep = feet.map((f) => ({ p: at(f.foot), r: f.foot.getWorldQuaternion(new THREE.Quaternion()) }));
-            const p = at(hipsBone); p.y -= proc.dip * k;
+            const p = at(hipsBone);
+            if (proc.impact) { p.x += Math.sin(proc.dir) * 0.26 * k; p.z += Math.cos(proc.dir) * 0.26 * k; p.y -= 0.12 * Math.abs(k); }
+            else p.y -= proc.dip * k;
             hipsBone.position.copy(hipsBone.parent.worldToLocal(p));
             hipsBone.updateWorldMatrix(false, true);
             feet.forEach((f, i) => legIK(f, keep[i].p, keep[i].r));
@@ -507,6 +522,44 @@ const Vadim = (() => {
             for (let i = 0; i < 7; i++) puff(scene, to, i < 3 ? 0xffc060 : 0x5a1010, 0.2, 0.7, 0.25 + Math.random() * 0.35, jitter(7), i < 3);
         }, length / 92 * 1000);
     }
+    // кровь от пули: облачко, капли по ходу выстрела и пятна на земле
+    let dotTex = null;
+    function blood(scene, at, yaw) {
+        if (!dotTex) {
+            const c = document.createElement('canvas'); c.width = c.height = 32;
+            const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.arc(16, 16, 14, 0, 7); g.fill();
+            dotTex = new THREE.CanvasTexture(c);
+        }
+        const dir = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)), N = 70;
+        const pos = new Float32Array(N * 3), vel = [], landed = new Uint8Array(N), stains = [];
+        for (let i = 0; i < N; i++) {
+            pos.set([at.x, at.y, at.z], i * 3);
+            const forward = i < 50 ? 1.5 + Math.random() * 5 : -(0.5 + Math.random() * 2);   // выход пули и брызги назад
+            vel.push(new THREE.Vector3((Math.random() - 0.5) * 2.4, Math.random() * 3 - 0.6, (Math.random() - 0.5) * 2.4).addScaledVector(dir, forward));
+        }
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const mat = new THREE.PointsMaterial({ color: 0x8a0303, size: 0.085, map: dotTex, alphaTest: 0.5, transparent: true });
+        const drops = new THREE.Points(geo, mat); drops.frustumCulled = false; scene.add(drops);
+        for (let i = 0; i < 6; i++) puff(scene, at, 0x6e0202, 0.14, 0.5 + Math.random() * 0.4, 0.22 + Math.random() * 0.25, dir.clone().multiplyScalar(1 + Math.random() * 3), false);
+        let last = 0;
+        animate(7, (t) => {
+            const dt = Math.min(0.033, t - last); last = t;
+            for (let i = 0; i < N; i++) {
+                if (landed[i]) continue;
+                vel[i].y -= 9.8 * dt;
+                pos[i * 3] += vel[i].x * dt; pos[i * 3 + 1] += vel[i].y * dt; pos[i * 3 + 2] += vel[i].z * dt;
+                if (pos[i * 3 + 1] > 0.03) continue;
+                landed[i] = 1; pos[i * 3 + 1] = -1;
+                if (i % 3) continue;
+                const stain = new THREE.Mesh(new THREE.CircleGeometry(0.05 + Math.random() * 0.11, 9), new THREE.MeshBasicMaterial({ color: 0x4a0101, transparent: true, opacity: 0.85, depthWrite: false }));
+                stain.rotation.x = -Math.PI / 2; stain.rotation.z = Math.atan2(vel[i].z, vel[i].x);
+                stain.scale.x = 1.6; stain.position.set(pos[i * 3], 0.025 + Math.random() * 0.004, pos[i * 3 + 2]);
+                scene.add(stain); stains.push(stain);
+            }
+            geo.attributes.position.needsUpdate = true;
+            stains.forEach((m) => { m.material.opacity = 0.85 * Math.min(1, (7 - t) / 2); });
+        }, () => { scene.remove(drops); geo.dispose(); mat.dispose(); stains.forEach((m) => { scene.remove(m); m.geometry.dispose(); m.material.dispose(); }); });
+    }
     // плавное движение чужих игроков: показываем с задержкой 200 мс между принятыми точками
     function follow(o, now, dt) {
         const b = o.buf, at = now - 200, p = o.m.position;
@@ -519,5 +572,5 @@ const Vadim = (() => {
         o.speed = (o.speed || 0) + (step / Math.max(dt, 0.001) - (o.speed || 0)) * Math.min(1, dt * 8);
         return (o.moving = o.speed > (o.moving ? 0.5 : 1.3));
     }
-    return { create, fireStick, crumble, assemble, follow, shotFx };
+    return { create, fireStick, crumble, assemble, follow, shotFx, blood };
 })();
