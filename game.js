@@ -172,6 +172,28 @@ const Game = (() => {
         x.fillStyle = hp > 60 ? '#3ecf4a' : hp > 30 ? '#e6b422' : '#e23b2e'; x.fillRect(2, 2, 124 * Math.max(0, hp) / 100, 10);
         u.hb.material.map.needsUpdate = true;
     }
+    // значок микрофона над ником: виден у тех, кто включил голос, и пульсирует от речи
+    let micTexture = null;
+    function setMic(g, on, level) {
+        const u = g.userData;
+        if (!on) { if (u.mic) u.mic.visible = false; return; }
+        if (!u.mic) {
+            if (!micTexture) {
+                const c = document.createElement('canvas'); c.width = c.height = 64;
+                const x = c.getContext('2d');
+                x.fillStyle = 'rgba(32,0,0,0.85)'; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill();
+                x.strokeStyle = x.fillStyle = '#fff'; x.lineWidth = 4; x.lineCap = 'round';
+                x.beginPath(); x.moveTo(27, 20); x.arc(32, 20, 5, Math.PI, 0); x.lineTo(37, 31); x.arc(32, 31, 5, 0, Math.PI); x.closePath(); x.fill();
+                x.beginPath(); x.arc(32, 31, 12, 0, Math.PI); x.moveTo(32, 43); x.lineTo(32, 49); x.moveTo(25, 49); x.lineTo(39, 49); x.stroke();
+                micTexture = new THREE.CanvasTexture(c);
+            }
+            u.mic = new THREE.Sprite(new THREE.SpriteMaterial({ map: micTexture, depthTest: false, transparent: true }));
+            u.mic.position.y = 4.05; g.add(u.mic);
+        }
+        u.mic.visible = true;
+        u.micSize = (u.micSize || 0.42) + (0.42 + 0.3 * level - (u.micSize || 0.42)) * 0.35;
+        u.mic.scale.setScalar(u.micSize);
+    }
     function fighterModel(name) {
         const g = new THREE.Group(), inner = new THREE.Group(), m = THREE.SkeletonUtils.clone(fighterGltf.scene);
         m.scale.setScalar(2.6 / 1.8);
@@ -277,7 +299,7 @@ const Game = (() => {
             const qx = q.x - obj.x, qz = q.z - obj.z, along = qx * ahead.x + qz * ahead.z;
             if (along > 0 && along <= near && Math.abs(qx * ahead.z - qz * ahead.x) < 0.9) { victim = q; near = along; }
         }
-        Vadim.shotFx(scene, from, victim ? new THREE.Vector3(victim.x, 1.6, victim.z) : hit ? new THREE.Vector3(monster.position.x, 1.9, monster.position.z) : new THREE.Vector3(obj.x + ahead.x * 22, from.y, obj.z + ahead.z * 22), hit || !!victim);
+        Vadim.shotFx(scene, from, victim ? new THREE.Vector3(victim.x, 1.7, victim.z) : hit ? new THREE.Vector3(monster.position.x, 1.9, monster.position.z) : new THREE.Vector3(obj.x + ahead.x * 22, from.y, obj.z + ahead.z * 22), hit && !victim);
         shakeAt = now;
         const haptic = window.Telegram?.WebApp?.initData && window.Telegram.WebApp.HapticFeedback;
         if (haptic) haptic.impactOccurred('heavy'); else navigator.vibrate?.(70);
@@ -294,10 +316,15 @@ const Game = (() => {
             ? new THREE.Vector3(d.monsterX, 1.9, d.monsterZ)
             : new THREE.Vector3(d.x + Math.sin(d.yaw) * 22, 1.9, d.z + Math.cos(d.yaw) * 22);
         const own = d.shooter === tgUser?.id;
+        if (d.victim) {
+            const body = modelOf(d.victim);
+            const at = new THREE.Vector3(body ? body.position.x : d.tx, 1.7, body ? body.position.z : d.tz);
+            setTimeout(() => { if (running) Vadim.blood(scene, at, d.yaw); }, Math.hypot(d.tx - d.x, d.tz - d.z) / 92 * 1000);
+        }
         if (!own) {
             const model = others.get(d.shooter)?.m;
             model?.userData.anim?.shoot();
-            Vadim.shotFx(scene, model?.userData.anim?.muzzle() || new THREE.Vector3(d.x, 1.9, d.z), end, !!d.hit);
+            Vadim.shotFx(scene, model?.userData.anim?.muzzle() || new THREE.Vector3(d.x, 1.9, d.z), end, !!d.hit && !d.victim);
         }
         if (d.shooter !== tgUser?.id) return;
         if (!d.hit && monster?.visible) showToast('Выстрел мимо. Поверни камеру к Бобожиру.');
@@ -430,7 +457,8 @@ const Game = (() => {
     // ---------- сеть ----------
     let downed = false;   // свой персонаж убит
     const modelOf = (id) => (id === tgUser?.id ? mine : others.get(id)?.m);
-    function onHurt(d) { const m = modelOf(d.id); if (!m) return; setHp(m, d.hp); m.userData.anim?.hurt();
+    function onHurt(d) { const m = modelOf(d.id); if (!m) return; setHp(m, d.hp); m.userData.anim?.hurt(d.yaw);
+        if (m === mine && Number.isFinite(d.yaw)) lastShot = Math.max(lastShot, performance.now() - 950);   // 0.5 с без стрельбы
         if (m === mine) { shakeAt = performance.now(); navigator.vibrate?.(120); window.Telegram?.WebApp?.initData && window.Telegram.WebApp.HapticFeedback?.notificationOccurred('error'); } }
     function onDied(d) {
         const m = modelOf(d.id);
@@ -454,7 +482,7 @@ const Game = (() => {
         clock = clock === null || Math.abs(lag - clock) > 1500 ? lag : Math.min(lag, clock + 2);
         const stamp = s.t ? s.t + clock : arrived;
         const seen = new Set();
-        for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim, hp] of s.p) {
+        for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim, hp, mic] of s.p) {
             seen.add(id);
             if (id === tgUser?.id) continue;
             let o = others.get(id);
@@ -464,6 +492,7 @@ const Game = (() => {
             Object.assign(o, { try: ry, dig, pocket, name });
             o.m.userData.aiming = !!aim;
             setHp(o.m, hp ?? 100);
+            o.mic = !!mic;
             if (o.snap) { o.snap = false; o.m.position.set(x, 0, z); o.buf = [{ t: stamp, x, z }]; o.spawn = true; }
         }
         for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m, true); others.delete(id); }
@@ -514,6 +543,7 @@ const Game = (() => {
         if (now - sent > 60) { sent = now; socket.volatile.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: mine.userData.aiming || now < faceUntil ? 1 : 0 }); }
         for (const o of others.values()) {
             const mv = Vadim.follow(o, now, dt);
+            setMic(o.m, o.mic, window.Voice?.level(id) || 0);
             o.m.rotation.y = o.try; animateHuman(o.m, mv, walk);
             if (o.spawn) { o.spawn = false; Vadim.assemble(scene, o.m); }
             setLabel(o.m.userData.lb, `${o.name}${o.pocket ? ' · ' + o.pocket : ''}`);
@@ -556,6 +586,7 @@ const Game = (() => {
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
+        setMic(mine, !!window.Voice?.on, window.Voice?.level('me') || 0);
         const jolt = 1 - (now - shakeAt) / 220;
         if (jolt > 0) { camera.position.x += (Math.random() - 0.5) * 0.3 * jolt; camera.position.y += (Math.random() - 0.5) * 0.3 * jolt; }
         if (intro) {
@@ -667,7 +698,7 @@ const Game = (() => {
         if (!point) return;
         if (e.pointerType === 'mouse') {
             mouseAim = !!(e.buttons & 2);
-            if (e.button === 0 && (e.buttons & 1) && mouseAim) shootMonster();   // ЛКМ при зажатой ПКМ
+            if (e.button === 2 && !(e.buttons & 2)) shootMonster();   // отпустил ПКМ при зажатой левой
         }
         point.x = e.clientX; point.y = e.clientY;
         if (activePointers.size >= 2) {
@@ -687,7 +718,7 @@ const Game = (() => {
     const endPointerGesture = (e) => {
         if (jid === e.pointerId) { stopStick(); return; }
         if (e.pointerType === 'mouse') {
-            if (e.type === 'pointerup' && e.button === 0 && cameraDrag && !cameraDrag.moved) shootMonster();   // клик без протаскивания
+            if (e.type === 'pointerup' && e.button === 2) shootMonster();   // выстрел при отпускании ПКМ
             mouseAim = false;
         }
         activePointers.delete(e.pointerId);
@@ -721,6 +752,7 @@ const Game = (() => {
         if (!T) makeTextures();
         window.Voice?.attach(socket);
         socket.emit('world:join', null, (init) => {
+            if (window.Voice?.on) socket.emit('world:mic', { on: true });
             gameLoadingText.textContent = 'Загружаем 3D-модели…';
             (world ? Promise.resolve() : loadModels()).then(() => {
                 if (!running) return socket.emit('world:leave');
