@@ -541,7 +541,7 @@ const Game = (() => {
         mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
         setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
         if (now - sent > 60) { sent = now; socket.volatile.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: mine.userData.aiming || now < faceUntil ? 1 : 0 }); }
-        for (const o of others.values()) {
+        for (const [id, o] of others) {
             const mv = Vadim.follow(o, now, dt);
             setMic(o.m, o.mic, window.Voice?.level(id) || 0);
             o.m.rotation.y = o.try; animateHuman(o.m, mv, walk);
