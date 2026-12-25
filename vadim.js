@@ -2,7 +2,7 @@
 const Vadim = (() => {
     const LEGS = /(Hips|UpLeg|Leg|Foot|ToeBase|Toe_End)$/;
     const boneOf = (track) => track.name.split('.')[0];
-    function create(gltf, root) {
+    function create(gltf, root, opts = {}) {
         const mixer = new THREE.AnimationMixer(root), legs = {}, top = {}, ref = {};
         gltf.animations.forEach((clip) => {
             const part = (name, test) => mixer.clipAction(new THREE.AnimationClip(clip.name + name, clip.duration, clip.tracks.filter(test)));
@@ -17,7 +17,8 @@ const Vadim = (() => {
         // цевьё слито с ружьём: отделяем его треугольники в свой меш, чтобы передёргивать
         let gun = null;
         root.traverse((o) => { if (o.isMesh && !o.isSkinnedMesh) gun = o; });
-        const forend = gun && splitForend(gun);
+        const forend = !opts.rifle && gun && splitForend(gun);
+        let running = false, looking = false, reloading = 0;
         const find = (re) => { let b = null; root.traverse((o) => { if (re.test(o.name)) b = o; }); return b; };
         const feet = ['Left', 'Right'].map((side) => ({ up: find(new RegExp(side + 'UpLeg$')), low: find(new RegExp(side + 'Leg$')), foot: find(new RegExp(side + 'Foot$')), plant: null, step: 1 }));
         // кости, которые правим поверх анимации: перед каждым кадром возвращаем им значения клипа
@@ -104,8 +105,9 @@ const Vadim = (() => {
             since += dt;
             if (forend) forend.position.z = 0;
             if (since > 1.45) return;
-            const kick = ramp(since, 0, 0.05) * (1 - ramp(since, 0.08, 0.38));
-            const raise = ramp(since, 0.6, 0.8) * (1 - ramp(since, 1.18, 1.42));
+            const kick = ramp(since, 0, 0.04) * (1 - ramp(since, 0.06, 0.3)) * (opts.rifle ? 0.3 : 1);
+            if (opts.rifle && since > 0.35) return;
+            const raise = opts.rifle ? 0 : ramp(since, 0.6, 0.8) * (1 - ramp(since, 1.18, 1.42));
             const pump = ramp(since, 0.82, 0.94) * (1 - ramp(since, 1.0, 1.14));
             root.updateWorldMatrix(true, true);
             const yaw = bodyYaw(), side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw)), ahead = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
@@ -223,11 +225,12 @@ const Vadim = (() => {
             if (wasAimWalk && !moving && aim) stop = 0.9;   // остановка из прицельной ходьбы
             if (moving || !aim) stop = 0;
             wasAimWalk = moving && aim;
-            const legName = moving ? 'Walk_With_Rifle' : stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : 'Rifle_Idle';
-            const topName = stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : moving ? 'Walk_With_Rifle' : 'Rifle_Idle';
+            reloading = Math.max(0, reloading - dt);
+            const legName = moving ? (running ? 'Rifle_Run' : 'Walk_With_Rifle') : looking && !aim ? 'Look' : stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : 'Rifle_Idle';
+            const topName = reloading ? 'Reload' : looking && !aim && !moving ? 'Look' : moving && running ? 'Rifle_Run' : stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : moving ? 'Walk_With_Rifle' : 'Rifle_Idle';
             const startStop = stop > 0 && cur.legs !== legs.Stop_Walking;
             play('legs', legs[legName], legName === 'Stop_Walking');
-            play('top', top[topName], topName === 'Shot_Recoil' || topName === 'Stop_Walking');
+            play('top', top[topName], topName === 'Shot_Recoil' || topName === 'Stop_Walking' || topName === 'Reload');
             if (startStop) { legs.Stop_Walking.time = 1.8; top.Stop_Walking.time = 1.8; }
             steerLegs(dt, moving);
             legs.Walk_With_Rifle.timeScale = back ? -1.8 : 1.8; top.Walk_With_Rifle.timeScale = 1.8;   // темп шагов под скорость игрока
@@ -237,7 +240,7 @@ const Vadim = (() => {
             touched.forEach((x) => x.q.copy(x.b.quaternion));
                 hipsRest.copy(hipsBone.position);
             // корпус целится прямо, даже когда бёдра крутятся от шага
-            if (aim && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
+            if ((aim || reloading) && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
             twist();
             if (proc && (procT += dt) >= proc.time) proc = null;
             if (proc) bendBody();
@@ -253,8 +256,13 @@ const Vadim = (() => {
             instant = false;
         }
         update(0, false, false);
-        const muzzle = () => (gun ? (root.updateWorldMatrix(true, true), gun.localToWorld(new THREE.Vector3(0, 0.083, 0.565))) : null);
-        return { update, shoot, hurt, die, revive, muzzle };
+        const muzzle = () => {
+            if (opts.rifle) { root.updateWorldMatrix(true, true); const w = find(/Weapon$/); if (!w) return null; const h = find(/RightHand$/), l = find(/LeftHand$/); const a = at(h), d = at(l).sub(a).normalize(); return a.addScaledVector(d, 0.85); }
+            return gun ? (root.updateWorldMatrix(true, true), gun.localToWorld(new THREE.Vector3(0, 0.083, 0.565))) : null;
+        };
+        const setRun = (v) => { running = v; }, setLook = (v) => { looking = v; };
+        const gunReload = () => { reloading = 2.8; };
+        return { update, shoot, hurt, die, revive, muzzle, setRun, setLook, gunReload };
     }
 
     // джойстик атаки: потянул - целишься, отпустил - выстрел; короткий тап - выстрел по камере
