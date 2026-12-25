@@ -282,6 +282,7 @@ const Game = (() => {
             if (Math.abs(off) < 0.6 && Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z) < 28) obj.ry = to;
         }
         const targets = [...others.values()].filter((o) => (o.m.userData.hp ?? 100) > 0).map((o) => o.m.position);
+        if (Npc.target()) targets.push(Npc.target());
         let bestOff = 0.2;
         for (const q of targets) {
             const to = Math.atan2(q.x - obj.x, q.z - obj.z), off = Math.abs(Math.atan2(Math.sin(to - obj.ry), Math.cos(to - obj.ry)));
@@ -441,7 +442,7 @@ const Game = (() => {
         const ring = new THREE.Mesh(new THREE.RingGeometry(world.safe - 0.3, world.safe, 40), new THREE.MeshBasicMaterial({ map: T.ring, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
         ring.rotation.x = -Math.PI / 2; ring.position.set(ax, 0.05, az); scene.add(ring);
         if (fox) for (let i = 0; i < 4; i++) { const f = makeFox(i); scene.add(f.m); foxes.push(f); }
-        monster = makeMonster(); monster.position.set(22, 0, 22); scene.add(monster);
+        monster = new THREE.Group(); monster.visible = false;   // чудище убрано
         mine = human(0, 'Я', init.skin); scene.add(mine);
         obj = { x: world.spawn[0], z: world.spawn[1], ry: 0 };
         addEventListener('resize', resize); resize();
@@ -473,6 +474,12 @@ const Game = (() => {
         if (m === mine) { downed = false; intro = performance.now(); }
         else { m.visible = false; others.get(d.id).snap = true; }   // тело пропадает, потом собирается из песка на точке возрождения
     }
+    function onNpc(d) {
+        Npc.event(d, {
+            blood: (at, yaw) => Vadim.blood(scene, at, yaw),
+            shot: (from, to, hit) => { Vadim.shotFx(scene, from, to, false); if (hit) Vadim.blood(scene, to, Math.atan2(to.x - from.x, to.z - from.z)); },
+        });
+    }
     const joined = new Set();   // кто только что вошёл: им проигрываем появление из песка
     function onJoined(d) { const o = others.get(d.id); if (o) o.spawn = true; else joined.add(d.id); }
     function onState(s) {
@@ -495,6 +502,7 @@ const Game = (() => {
             o.mic = !!mic;
             if (o.snap) { o.snap = false; o.m.position.set(x, 0, z); o.buf = [{ t: stamp, x, z }]; o.spawn = true; }
         }
+        Npc.onState(s.n, stamp);
         for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m, true); others.delete(id); }
         const ids = new Set(s.u.map((u) => u[0]));
         for (const [id, m] of mushrooms) if (!ids.has(id)) { scene.remove(m); mushrooms.delete(id); picked.delete(id); }
@@ -505,7 +513,7 @@ const Game = (() => {
             monster.userData.health = s.m[2] ?? 5;
             monster.userData.deadUntil = s.m[3] ?? 0;
             monster.userData.hitUntil = s.m[4] ?? 0;
-            monster.visible = !monster.userData.deadUntil || Date.now() >= monster.userData.deadUntil;
+            monster.visible = false;
         }
     }
     function onMe(m) {
@@ -515,7 +523,7 @@ const Game = (() => {
         if (m.msg) showToast(m.msg);
         hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
     }
-    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:hurt': onHurt, 'world:died': onDied, 'world:respawn': onRespawn, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
+    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:npc': onNpc, 'world:hurt': onHurt, 'world:died': onDied, 'world:respawn': onRespawn, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
         'world:dig': (d) => { digEnd = Date.now() + d.ms; },
         'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
 
@@ -556,7 +564,7 @@ const Game = (() => {
             monster.userData.health = health;
             monster.userData.deadUntil = deadUntil;
             monster.userData.hitUntil = hitUntil;
-            monster.visible = !deadUntil || Date.now() >= deadUntil;
+            monster.visible = false;
             const hitPulse = Date.now() < hitUntil ? 1.12 : 1;
             monster.scale.set(hitPulse, 1 + Math.sin(now / 120) * 0.02, hitPulse);
         }
@@ -586,16 +594,18 @@ const Game = (() => {
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
+        Npc.frame(now, dt);
         setMic(mine, !!window.Voice?.on, window.Voice?.level('me') || 0);
         const jolt = 1 - (now - shakeAt) / 220;
         if (jolt > 0) { camera.position.x += (Math.random() - 0.5) * 0.3 * jolt; camera.position.y += (Math.random() - 0.5) * 0.3 * jolt; }
         if (intro) {
             if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
             // камера висит над персонажем и опускается к нему без поворота; темнота — тот же туман игры
-            const x = Math.min(1, Math.max(0, (now - intro) / 900)), e = x * x * (3 - 2 * x);
-            // старт высоко и далеко; за 0.5 с камера подлетает вплотную
-            const far = 60, dist = far + (cameraDistance - far) * e;
-            camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 55 + (cameraHeight - 55) * e, obj.z + Math.cos(cameraYaw) * dist);
+            if (!mine) intro = now;
+            // как на видео: 0,8 с камера висит высоко в темноте, затем за 0,55 с ныряет к персонажу и тормозит
+            const x = Math.min(1, Math.max(0, (now - intro - 800) / 550)), e = 1 - Math.pow(1 - x, 3);
+            const dist = 9 + (cameraDistance - 9) * e;
+            camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 46 + (cameraHeight - 46) * e, obj.z + Math.cos(cameraYaw) * dist);
             camera.lookAt(obj.x, e, obj.z);
             if (x >= 1) intro = 0;
         }
@@ -606,7 +616,7 @@ const Game = (() => {
     // ---------- управление ----------
     const wasdByCode = { KeyW: 'w', KeyA: 'a', KeyS: 's', KeyD: 'd' };
     addEventListener('keydown', (e) => {
-        if (!screen.classList.contains('active') || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+        if (!screen.classList.contains('active') || !controlsMenu.hidden || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
         const wasd = wasdByCode[e.code];
         if (wasd) keys[wasd] = true;
         keys[e.key.toLowerCase()] = true; keys[e.key] = true;
@@ -633,37 +643,74 @@ const Game = (() => {
         resize();
     });
     const canvas = document.getElementById('gl');
-    const mouseDevice = matchMedia('(pointer: fine)').matches;
-    const lookPrompt = document.createElement('button');
-    lookPrompt.type = 'button';
-    lookPrompt.textContent = 'УПРАВЛЕНИЕ МЫШЬЮ';
-    lookPrompt.hidden = true;
-    lookPrompt.style.cssText = 'position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:25;padding:8px 14px;background:#bdb8a8;color:#200;border:3px outset #eee;font:bold 14px Times New Roman,serif;cursor:pointer';
-    screen.append(lookPrompt);
-    const isMouseLocked = () => document.pointerLockElement === canvas;
-    const updateLookPrompt = () => { lookPrompt.hidden = !mouseDevice || !running || isMouseLocked(); };
-    const lockMouse = () => {
-        if (!running || !mouseDevice || isMouseLocked() || !canvas.requestPointerLock) return;
-        try { const request = canvas.requestPointerLock(); if (request?.catch) request.catch(updateLookPrompt); }
-        catch (_) { updateLookPrompt(); }
+    const desktop = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    let desktopApproved = false, hadLock = false, menuLeaving = false, lockUnavailable = !canvas.requestPointerLock;
+    const controlsStyle = document.createElement('style');
+    controlsStyle.textContent = `#g-controls[hidden]{display:none!important}#g-controls{position:absolute;inset:0;z-index:100;display:grid;place-items:center;background:rgba(5,0,0,.88);padding:16px;color:#e8dfc5;font:16px/1.35 'Times New Roman',serif}#g-controls .gc-card{width:min(440px,100%);max-height:100%;overflow:auto;border:4px ridge #800;background:#130909;padding:18px;box-shadow:0 0 24px #400}#g-controls h2{margin:0 0 12px;color:#f33;text-align:center;font-size:23px}#g-controls dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0 0 16px}#g-controls dt{font:bold 13px 'Courier New',monospace;color:#f5c98f}#g-controls dd{margin:0}#g-controls .gc-actions{display:flex;gap:8px}#g-controls button{flex:1;padding:9px;border:3px outset #eee;background:#bdb8a8;color:#200;font:bold 15px 'Times New Roman',serif;cursor:pointer}#g-controls button:active{border-style:inset}#g-controls .gc-note{font:12px 'Courier New',monospace;color:#d8b799;margin:0 0 12px}`;
+    document.head.append(controlsStyle);
+    const controlsMenu = document.createElement('div');
+    controlsMenu.id = 'g-controls'; controlsMenu.hidden = true;
+    controlsMenu.setAttribute('role', 'dialog'); controlsMenu.setAttribute('aria-modal', 'true');
+    controlsMenu.setAttribute('aria-labelledby', 'g-controls-title');
+    controlsMenu.innerHTML = `<div class="gc-card"><h2 id="g-controls-title">УПРАВЛЕНИЕ</h2><dl>
+        <dt>WASD / стрелки</dt><dd>Движение</dd>
+        <dt>Мышь</dt><dd>Поворот камеры</dd>
+        <dt>ЛКМ / F / пробел</dt><dd>Выстрел</dd>
+        <dt>ПКМ (держать)</dt><dd>Прицеливание</dd>
+        <dt>E</dt><dd>Взаимодействие</dd>
+        <dt>Колесо</dt><dd>Расстояние камеры</dd>
+        <dt>M</dt><dd>Микрофон</dd>
+        <dt>Esc</dt><dd>Освободить мышь и открыть меню</dd>
+        </dl><p class="gc-note">В меню можно продолжить игру или выйти.</p>
+        <div class="gc-actions"><button type="button" data-continue>НАЧАТЬ</button><button type="button" data-exit>ВЫЙТИ</button></div></div>`;
+    screen.append(controlsMenu);
+    const showControls = () => {
+        if (!desktop || menuLeaving) return;
+        controlsMenu.hidden = false; mouseAim = false;
+        Object.keys(keys).forEach(key => { keys[key] = false; });
+        controlsMenu.querySelector('[data-continue]').textContent = running ? 'ПРОДОЛЖИТЬ' : 'НАЧАТЬ';
+        controlsMenu.querySelector('[data-continue]').focus();
     };
-    lookPrompt.addEventListener('click', lockMouse);
+    const requestLook = () => {
+        if (!desktop || document.pointerLockElement === canvas || !canvas.requestPointerLock) return;
+        try { const request = canvas.requestPointerLock(); if (request?.catch) request.catch(() => { lockUnavailable = true; }); } catch (_) { lockUnavailable = true; }
+    };
+    controlsMenu.querySelector('[data-continue]').onclick = () => {
+        if (!screen.classList.contains('active') || !socket?.connected || !socket.authenticated) return;
+        desktopApproved = true; controlsMenu.hidden = true;
+        requestLook();
+        if (!running) start();
+    };
+    controlsMenu.querySelector('[data-exit]').onclick = () => {
+        menuLeaving = true; controlsMenu.hidden = true;
+        if (document.pointerLockElement === canvas) document.exitPointerLock();
+        if (running) document.getElementById('g-exit').click();
+        else document.querySelector('#tabs button').click();
+    };
+    document.addEventListener('pointerlockerror', () => { lockUnavailable = true; });
     document.addEventListener('pointerlockchange', () => {
-        if (!isMouseLocked()) mouseAim = false;
-        updateLookPrompt();
+        const locked = document.pointerLockElement === canvas;
+        if (hadLock && !locked) { mouseAim = false; if (running) showControls(); }
+        hadLock = locked;
     });
     document.addEventListener('mousemove', (e) => {
-        if (!running || !isMouseLocked()) return;
+        if (!desktop || !running || !controlsMenu.hidden) return;
+        if (document.pointerLockElement !== canvas && e.target !== canvas) return;
         cameraYaw -= e.movementX * 0.008;
         cameraPitch = Math.max(0.18, Math.min(1.35, cameraPitch + e.movementY * 0.008));
     });
     canvas.addEventListener('mousedown', (e) => {
-        if (!running) return;
-        if (!isMouseLocked()) { lockMouse(); return; }
+        if (!running || !controlsMenu.hidden) return;
+        if (desktop && !lockUnavailable && document.pointerLockElement !== canvas) { requestLook(); return; }
         if (e.button === 0) shootMonster();
         if (e.button === 2) mouseAim = true;
     });
     addEventListener('mouseup', (e) => { if (e.button === 2) mouseAim = false; });
+    addEventListener('keydown', (e) => {
+        if (!desktop || !running || !controlsMenu.hidden || e.repeat || (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable="true"]'))) return;
+        if (e.code === 'KeyM') { e.preventDefault(); document.getElementById('g-mic')?.click(); }
+        if (e.key === 'Escape') { if (document.pointerLockElement === canvas) document.exitPointerLock(); showControls(); }
+    });
     const coarsePointer = matchMedia('(pointer: coarse)').matches;
     const positionJoystick = () => {
         if (!coarsePointer) { joy.classList.remove('visible'); return; }
@@ -726,6 +773,9 @@ const Game = (() => {
         if (jid === e.pointerId) { setStick(e); return; }
         const point = activePointers.get(e.pointerId);
         if (!point) return;
+        if (e.pointerType === 'mouse') {
+            mouseAim = !!(e.buttons & 2);
+        }
         point.x = e.clientX; point.y = e.clientY;
         if (activePointers.size >= 2) {
             const distance = pointerDistance();
@@ -767,8 +817,9 @@ const Game = (() => {
 
     function start() {
         if (running || !socket?.connected || !socket.authenticated) return;
+        if (desktop && !desktopApproved) { showControls(); return; }
+        menuLeaving = false;
         running = true;
-        updateLookPrompt();
         gameLoading.hidden = false;
         gameLoadingText.textContent = 'Подключаемся к миру…';
         positionJoystick();
@@ -782,6 +833,7 @@ const Game = (() => {
                 if (!running) return socket.emit('world:leave');
                 if (!world) build(init); else resize();
                 Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
+                Npc.attach(scene);
                 socket.emit('world:sync');
                 last = performance.now(); intro = last; cameraDistance = 5;   /* максимальное приближение */ clock = null; raf = requestAnimationFrame(frame);
                 gameLoading.hidden = true;
@@ -792,14 +844,14 @@ const Game = (() => {
         });
     }
     function leave() {
+        desktopApproved = false; menuLeaving = false; controlsMenu.hidden = true;
+        if (document.pointerLockElement === canvas) document.exitPointerLock();
         if (!running) return;
         running = false; cancelAnimationFrame(raf);
-        if (isMouseLocked()) document.exitPointerLock();
-        updateLookPrompt();
         gameLoading.hidden = true;
         document.body.classList.remove('game-clean-view');
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
-        socket.emit('world:leave'); stopStick(); fire.reset(); mouseAim = false;
+        socket.emit('world:leave'); stopStick(); Npc.detach(); fire.reset(); mouseAim = false;
         activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
         Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
