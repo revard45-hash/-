@@ -282,7 +282,7 @@ const Game = (() => {
             if (Math.abs(off) < 0.6 && Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z) < 28) obj.ry = to;
         }
         const targets = [...others.values()].filter((o) => (o.m.userData.hp ?? 100) > 0).map((o) => o.m.position);
-        if (Npc.target()) targets.push(Npc.target());
+        targets.push(...Npc.targets());
         let bestOff = 0.2;
         for (const q of targets) {
             const to = Math.atan2(q.x - obj.x, q.z - obj.z), off = Math.abs(Math.atan2(Math.sin(to - obj.ry), Math.cos(to - obj.ry)));
