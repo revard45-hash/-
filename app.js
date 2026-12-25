@@ -1,5 +1,5 @@
 // ⚠️ ЗАМЕНИ НА ССЫЛКУ ИЗ КОНСОЛИ PTERODACTYL
-const SERVER_URL = 'wss://breakdown-verse-pace-strain.trycloudflare.com';
+const SERVER_URL = 'wss://anymore-december-trade-sees.trycloudflare.com';
 
 let socket = null;
 let tgUser = null;
