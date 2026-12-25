@@ -621,8 +621,8 @@ const Game = (() => {
         if (wasd) keys[wasd] = true;
         keys[e.key.toLowerCase()] = true; keys[e.key] = true;
         if (wasd || e.key.startsWith('Arrow')) e.preventDefault();
-        if (!e.repeat && (e.key.toLowerCase() === 'f' || e.code === 'Space')) { e.preventDefault(); shootMonster(); }
-        if (!e.repeat && e.key.toLowerCase() === 'e' && actBtn.style.display !== 'none') { e.preventDefault(); actBtn.click(); }
+        if (!e.repeat && (e.code === 'KeyF' || e.code === 'Space')) { e.preventDefault(); shootMonster(); }
+        if (!e.repeat && e.code === 'KeyE' && actBtn.style.display !== 'none') { e.preventDefault(); actBtn.click(); }
     });
     addEventListener('keyup', (e) => {
         const wasd = wasdByCode[e.code];
