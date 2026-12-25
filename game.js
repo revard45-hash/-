@@ -282,7 +282,6 @@ const Game = (() => {
             if (Math.abs(off) < 0.6 && Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z) < 28) obj.ry = to;
         }
         const targets = [...others.values()].filter((o) => (o.m.userData.hp ?? 100) > 0).map((o) => o.m.position);
-        if (Npc.target()) targets.push(Npc.target());
         let bestOff = 0.2;
         for (const q of targets) {
             const to = Math.atan2(q.x - obj.x, q.z - obj.z), off = Math.abs(Math.atan2(Math.sin(to - obj.ry), Math.cos(to - obj.ry)));
@@ -442,7 +441,7 @@ const Game = (() => {
         const ring = new THREE.Mesh(new THREE.RingGeometry(world.safe - 0.3, world.safe, 40), new THREE.MeshBasicMaterial({ map: T.ring, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
         ring.rotation.x = -Math.PI / 2; ring.position.set(ax, 0.05, az); scene.add(ring);
         if (fox) for (let i = 0; i < 4; i++) { const f = makeFox(i); scene.add(f.m); foxes.push(f); }
-        monster = new THREE.Group(); monster.visible = false;   // чудище убрано
+        monster = makeMonster(); monster.position.set(22, 0, 22); scene.add(monster);
         mine = human(0, 'Я', init.skin); scene.add(mine);
         obj = { x: world.spawn[0], z: world.spawn[1], ry: 0 };
         addEventListener('resize', resize); resize();
@@ -474,12 +473,6 @@ const Game = (() => {
         if (m === mine) { downed = false; intro = performance.now(); }
         else { m.visible = false; others.get(d.id).snap = true; }   // тело пропадает, потом собирается из песка на точке возрождения
     }
-    function onNpc(d) {
-        Npc.event(d, {
-            blood: (at, yaw) => Vadim.blood(scene, at, yaw),
-            shot: (from, to, hit) => { Vadim.shotFx(scene, from, to, false); if (hit) Vadim.blood(scene, to, Math.atan2(to.x - from.x, to.z - from.z)); },
-        });
-    }
     const joined = new Set();   // кто только что вошёл: им проигрываем появление из песка
     function onJoined(d) { const o = others.get(d.id); if (o) o.spawn = true; else joined.add(d.id); }
     function onState(s) {
@@ -502,7 +495,6 @@ const Game = (() => {
             o.mic = !!mic;
             if (o.snap) { o.snap = false; o.m.position.set(x, 0, z); o.buf = [{ t: stamp, x, z }]; o.spawn = true; }
         }
-        Npc.onState(s.n, stamp);
         for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m, true); others.delete(id); }
         const ids = new Set(s.u.map((u) => u[0]));
         for (const [id, m] of mushrooms) if (!ids.has(id)) { scene.remove(m); mushrooms.delete(id); picked.delete(id); }
@@ -513,7 +505,7 @@ const Game = (() => {
             monster.userData.health = s.m[2] ?? 5;
             monster.userData.deadUntil = s.m[3] ?? 0;
             monster.userData.hitUntil = s.m[4] ?? 0;
-            monster.visible = false;
+            monster.visible = !monster.userData.deadUntil || Date.now() >= monster.userData.deadUntil;
         }
     }
     function onMe(m) {
@@ -523,7 +515,7 @@ const Game = (() => {
         if (m.msg) showToast(m.msg);
         hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
     }
-    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:npc': onNpc, 'world:hurt': onHurt, 'world:died': onDied, 'world:respawn': onRespawn, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
+    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:hurt': onHurt, 'world:died': onDied, 'world:respawn': onRespawn, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
         'world:dig': (d) => { digEnd = Date.now() + d.ms; },
         'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
 
@@ -564,7 +556,7 @@ const Game = (() => {
             monster.userData.health = health;
             monster.userData.deadUntil = deadUntil;
             monster.userData.hitUntil = hitUntil;
-            monster.visible = false;
+            monster.visible = !deadUntil || Date.now() >= deadUntil;
             const hitPulse = Date.now() < hitUntil ? 1.12 : 1;
             monster.scale.set(hitPulse, 1 + Math.sin(now / 120) * 0.02, hitPulse);
         }
@@ -594,18 +586,16 @@ const Game = (() => {
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
-        Npc.frame(now, dt);
         setMic(mine, !!window.Voice?.on, window.Voice?.level('me') || 0);
         const jolt = 1 - (now - shakeAt) / 220;
         if (jolt > 0) { camera.position.x += (Math.random() - 0.5) * 0.3 * jolt; camera.position.y += (Math.random() - 0.5) * 0.3 * jolt; }
         if (intro) {
             if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
             // камера висит над персонажем и опускается к нему без поворота; темнота — тот же туман игры
-            if (!mine) intro = now;
-            // как на видео: 0,8 с камера висит высоко в темноте, затем за 0,55 с ныряет к персонажу и тормозит
-            const x = Math.min(1, Math.max(0, (now - intro - 800) / 550)), e = 1 - Math.pow(1 - x, 3);
-            const dist = 9 + (cameraDistance - 9) * e;
-            camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 46 + (cameraHeight - 46) * e, obj.z + Math.cos(cameraYaw) * dist);
+            const x = Math.min(1, Math.max(0, (now - intro) / 900)), e = x * x * (3 - 2 * x);
+            // старт высоко и далеко; за 0.5 с камера подлетает вплотную
+            const far = 60, dist = far + (cameraDistance - far) * e;
+            camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 55 + (cameraHeight - 55) * e, obj.z + Math.cos(cameraYaw) * dist);
             camera.lookAt(obj.x, e, obj.z);
             if (x >= 1) intro = 0;
         }
@@ -643,7 +633,33 @@ const Game = (() => {
         resize();
     });
     const canvas = document.getElementById('gl');
+    const mouseDevice = matchMedia('(pointer: fine)').matches;
+    const lookPrompt = document.createElement('button');
+    lookPrompt.type = 'button';
+    lookPrompt.textContent = 'УПРАВЛЕНИЕ МЫШЬЮ';
+    lookPrompt.hidden = true;
+    lookPrompt.style.cssText = 'position:absolute;left:50%;bottom:18px;transform:translateX(-50%);z-index:25;padding:8px 14px;background:#bdb8a8;color:#200;border:3px outset #eee;font:bold 14px Times New Roman,serif;cursor:pointer';
+    screen.append(lookPrompt);
+    const isMouseLocked = () => document.pointerLockElement === canvas;
+    const updateLookPrompt = () => { lookPrompt.hidden = !mouseDevice || !running || isMouseLocked(); };
+    const lockMouse = () => {
+        if (!running || !mouseDevice || isMouseLocked() || !canvas.requestPointerLock) return;
+        try { const request = canvas.requestPointerLock(); if (request?.catch) request.catch(updateLookPrompt); }
+        catch (_) { updateLookPrompt(); }
+    };
+    lookPrompt.addEventListener('click', lockMouse);
+    document.addEventListener('pointerlockchange', () => {
+        if (!isMouseLocked()) mouseAim = false;
+        updateLookPrompt();
+    });
+    document.addEventListener('mousemove', (e) => {
+        if (!running || !isMouseLocked()) return;
+        cameraYaw -= e.movementX * 0.008;
+        cameraPitch = Math.max(0.18, Math.min(1.35, cameraPitch + e.movementY * 0.008));
+    });
     canvas.addEventListener('mousedown', (e) => {
+        if (!running) return;
+        if (!isMouseLocked()) { lockMouse(); return; }
         if (e.button === 0) shootMonster();
         if (e.button === 2) mouseAim = true;
     });
@@ -685,9 +701,8 @@ const Game = (() => {
         return points.length < 2 ? 0 : Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
     };
     canvas.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
-        if (e.pointerType === 'mouse') mouseAim = !!(e.buttons & 2);
-        if (e.pointerType !== 'mouse') e.preventDefault();
+        if (e.pointerType === 'mouse') return;
+        e.preventDefault();
         canvas.setPointerCapture(e.pointerId);
         // палец на джойстике ходьбы не участвует в управлении камерой
         if (coarsePointer && e.pointerType === 'touch' && jid === null) {
@@ -711,9 +726,6 @@ const Game = (() => {
         if (jid === e.pointerId) { setStick(e); return; }
         const point = activePointers.get(e.pointerId);
         if (!point) return;
-        if (e.pointerType === 'mouse') {
-            mouseAim = !!(e.buttons & 2);
-        }
         point.x = e.clientX; point.y = e.clientY;
         if (activePointers.size >= 2) {
             const distance = pointerDistance();
@@ -756,6 +768,7 @@ const Game = (() => {
     function start() {
         if (running || !socket?.connected || !socket.authenticated) return;
         running = true;
+        updateLookPrompt();
         gameLoading.hidden = false;
         gameLoadingText.textContent = 'Подключаемся к миру…';
         positionJoystick();
@@ -769,7 +782,6 @@ const Game = (() => {
                 if (!running) return socket.emit('world:leave');
                 if (!world) build(init); else resize();
                 Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
-                Npc.attach(scene);
                 socket.emit('world:sync');
                 last = performance.now(); intro = last; cameraDistance = 5;   /* максимальное приближение */ clock = null; raf = requestAnimationFrame(frame);
                 gameLoading.hidden = true;
@@ -782,10 +794,12 @@ const Game = (() => {
     function leave() {
         if (!running) return;
         running = false; cancelAnimationFrame(raf);
+        if (isMouseLocked()) document.exitPointerLock();
+        updateLookPrompt();
         gameLoading.hidden = true;
         document.body.classList.remove('game-clean-view');
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
-        socket.emit('world:leave'); stopStick(); Npc.detach(); fire.reset(); mouseAim = false;
+        socket.emit('world:leave'); stopStick(); fire.reset(); mouseAim = false;
         activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
         Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
