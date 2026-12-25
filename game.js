@@ -282,6 +282,7 @@ const Game = (() => {
             if (Math.abs(off) < 0.6 && Math.hypot(monster.position.x - obj.x, monster.position.z - obj.z) < 28) obj.ry = to;
         }
         const targets = [...others.values()].filter((o) => (o.m.userData.hp ?? 100) > 0).map((o) => o.m.position);
+        if (Npc.target()) targets.push(Npc.target());
         let bestOff = 0.2;
         for (const q of targets) {
             const to = Math.atan2(q.x - obj.x, q.z - obj.z), off = Math.abs(Math.atan2(Math.sin(to - obj.ry), Math.cos(to - obj.ry)));
@@ -473,6 +474,12 @@ const Game = (() => {
         if (m === mine) { downed = false; intro = performance.now(); }
         else { m.visible = false; others.get(d.id).snap = true; }   // тело пропадает, потом собирается из песка на точке возрождения
     }
+    function onNpc(d) {
+        Npc.event(d, {
+            blood: (at, yaw) => Vadim.blood(scene, at, yaw),
+            shot: (from, to, hit) => { Vadim.shotFx(scene, from, to, false); if (hit) Vadim.blood(scene, to, Math.atan2(to.x - from.x, to.z - from.z)); },
+        });
+    }
     const joined = new Set();   // кто только что вошёл: им проигрываем появление из песка
     function onJoined(d) { const o = others.get(d.id); if (o) o.spawn = true; else joined.add(d.id); }
     function onState(s) {
@@ -495,6 +502,7 @@ const Game = (() => {
             o.mic = !!mic;
             if (o.snap) { o.snap = false; o.m.position.set(x, 0, z); o.buf = [{ t: stamp, x, z }]; o.spawn = true; }
         }
+        Npc.onState(s.n, stamp);
         for (const [id, o] of others) if (!seen.has(id)) { Vadim.crumble(scene, o.m, true); others.delete(id); }
         const ids = new Set(s.u.map((u) => u[0]));
         for (const [id, m] of mushrooms) if (!ids.has(id)) { scene.remove(m); mushrooms.delete(id); picked.delete(id); }
@@ -515,7 +523,7 @@ const Game = (() => {
         if (m.msg) showToast(m.msg);
         hud.innerHTML = `Карманы: <b>${info.pocket}</b> &nbsp; Банк: <b>${info.balance}</b>`;
     }
-    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:hurt': onHurt, 'world:died': onDied, 'world:respawn': onRespawn, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
+    const handlers = { 'world:state': onState, 'world:joined': onJoined, 'world:npc': onNpc, 'world:hurt': onHurt, 'world:died': onDied, 'world:respawn': onRespawn, 'world:shot': onMonsterShot, 'world:me': onMe, 'world:msg': (m) => showToast(m),
         'world:dig': (d) => { digEnd = Date.now() + d.ms; },
         'world:digend': (d) => { digEnd = 0; if (d.msg) showToast(d.msg); if (d.cancelled) showToast('Ушёл от могилы, копание сорвано'); } };
 
@@ -586,6 +594,7 @@ const Game = (() => {
         camera.position.z += (obj.z + orbitZ - camera.position.z) * 0.12;
         camera.position.y += (cameraHeight - camera.position.y) * 0.12 + (Math.random() - .5) * shake;
         camera.lookAt(obj.x, 1, obj.z);
+        Npc.frame(now, dt);
         setMic(mine, !!window.Voice?.on, window.Voice?.level('me') || 0);
         const jolt = 1 - (now - shakeAt) / 220;
         if (jolt > 0) { camera.position.x += (Math.random() - 0.5) * 0.3 * jolt; camera.position.y += (Math.random() - 0.5) * 0.3 * jolt; }
@@ -760,6 +769,7 @@ const Game = (() => {
                 if (!running) return socket.emit('world:leave');
                 if (!world) build(init); else resize();
                 Object.entries(handlers).forEach(([e, f]) => socket.on(e, f));
+                Npc.attach(scene);
                 socket.emit('world:sync');
                 last = performance.now(); intro = last; cameraDistance = 5;   /* максимальное приближение */ clock = null; raf = requestAnimationFrame(frame);
                 gameLoading.hidden = true;
@@ -775,7 +785,7 @@ const Game = (() => {
         gameLoading.hidden = true;
         document.body.classList.remove('game-clean-view');
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
-        socket.emit('world:leave'); stopStick(); fire.reset(); mouseAim = false;
+        socket.emit('world:leave'); stopStick(); Npc.detach(); fire.reset(); mouseAim = false;
         activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
         Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
