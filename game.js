@@ -441,7 +441,7 @@ const Game = (() => {
         const ring = new THREE.Mesh(new THREE.RingGeometry(world.safe - 0.3, world.safe, 40), new THREE.MeshBasicMaterial({ map: T.ring, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
         ring.rotation.x = -Math.PI / 2; ring.position.set(ax, 0.05, az); scene.add(ring);
         if (fox) for (let i = 0; i < 4; i++) { const f = makeFox(i); scene.add(f.m); foxes.push(f); }
-        monster = makeMonster(); monster.position.set(22, 0, 22); scene.add(monster);
+        monster = new THREE.Group(); monster.visible = false;   // чудище убрано
         mine = human(0, 'Я', init.skin); scene.add(mine);
         obj = { x: world.spawn[0], z: world.spawn[1], ry: 0 };
         addEventListener('resize', resize); resize();
@@ -505,7 +505,7 @@ const Game = (() => {
             monster.userData.health = s.m[2] ?? 5;
             monster.userData.deadUntil = s.m[3] ?? 0;
             monster.userData.hitUntil = s.m[4] ?? 0;
-            monster.visible = !monster.userData.deadUntil || Date.now() >= monster.userData.deadUntil;
+            monster.visible = false;
         }
     }
     function onMe(m) {
@@ -556,7 +556,7 @@ const Game = (() => {
             monster.userData.health = health;
             monster.userData.deadUntil = deadUntil;
             monster.userData.hitUntil = hitUntil;
-            monster.visible = !deadUntil || Date.now() >= deadUntil;
+            monster.visible = false;
             const hitPulse = Date.now() < hitUntil ? 1.12 : 1;
             monster.scale.set(hitPulse, 1 + Math.sin(now / 120) * 0.02, hitPulse);
         }
@@ -592,10 +592,11 @@ const Game = (() => {
         if (intro) {
             if (matchMedia('(orientation: portrait) and (pointer: coarse)').matches) intro = now;   // ждём, пока повернут телефон
             // камера висит над персонажем и опускается к нему без поворота; темнота — тот же туман игры
-            const x = Math.min(1, Math.max(0, (now - intro) / 900)), e = x * x * (3 - 2 * x);
-            // старт высоко и далеко; за 0.5 с камера подлетает вплотную
-            const far = 60, dist = far + (cameraDistance - far) * e;
-            camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 55 + (cameraHeight - 55) * e, obj.z + Math.cos(cameraYaw) * dist);
+            if (!mine) intro = now;
+            // как на видео: 0,8 с камера висит высоко в темноте, затем за 0,55 с ныряет к персонажу и тормозит
+            const x = Math.min(1, Math.max(0, (now - intro - 800) / 550)), e = 1 - Math.pow(1 - x, 3);
+            const dist = 9 + (cameraDistance - 9) * e;
+            camera.position.set(obj.x + Math.sin(cameraYaw) * dist, 46 + (cameraHeight - 46) * e, obj.z + Math.cos(cameraYaw) * dist);
             camera.lookAt(obj.x, e, obj.z);
             if (x >= 1) intro = 0;
         }
