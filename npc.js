@@ -3,7 +3,7 @@ const Npc = (() => {
     let gltf = null, loading = null, scene = null, model = null, anim = null, group = null, bar = null, state = null, barHp = null;
     const buf = [], me = { m: null, buf };
     function load() {
-        loading = loading || new Promise((ok) => new THREE.GLTFLoader().load('npc.glb?v=1', (g) => { gltf = g; ok(); }, undefined, () => ok()));
+        loading = loading || new Promise((ok) => new THREE.GLTFLoader().load('npc.glb?v=2', (g) => { gltf = g; ok(); }, undefined, () => ok()));
         return loading;
     }
     function sprite(w, h, sw, sh, y) {
