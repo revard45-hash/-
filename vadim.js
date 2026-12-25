@@ -2,6 +2,28 @@
 const Vadim = (() => {
     const LEGS = /(Hips|UpLeg|Leg|Foot|ToeBase|Toe_End)$/;
     const boneOf = (track) => track.name.split('.')[0];
+    // ---- хитбоксы трупов: капсулы вдоль костей, по ним можно топтаться
+    const bodies = new Set();
+    const PARTS = [['Hips', 'Spine2', 0.34], ['Spine2', 'Head', 0.24], ['LeftUpLeg', 'LeftLeg', 0.2], ['RightUpLeg', 'RightLeg', 0.2],
+        ['LeftLeg', 'LeftFoot', 0.14], ['RightLeg', 'RightFoot', 0.14], ['LeftArm', 'LeftHand', 0.11], ['RightArm', 'RightHand', 0.11]];
+    const pa = new THREE.Vector3(), pb = new THREE.Vector3();
+    function ground(x, z) {
+        let best = 0;
+        bodies.forEach((body) => {
+            let top = body.root;
+            while (top.parent) { if (!top.visible) return; top = top.parent; }
+            if (!top.isScene) return;
+            body.parts.forEach(([a, b, r]) => {
+                a.getWorldPosition(pa); b.getWorldPosition(pb);
+                const dx = pb.x - pa.x, dz = pb.z - pa.z, k = Math.max(0, Math.min(1, ((x - pa.x) * dx + (z - pa.z) * dz) / (dx * dx + dz * dz || 1)));
+                const d = Math.hypot(x - pa.x - dx * k, z - pa.z - dz * k);
+                if (d >= r) return;
+                const h = pa.y + (pb.y - pa.y) * k + r * Math.sqrt(1 - (d / r) ** 2) - 0.06;
+                if (h < 0.85) best = Math.max(best, h);   // пока тело ещё падает, по нему не ходят
+            });
+        });
+        return best;
+    }
     function create(gltf, root, opts = {}) {
         const mixer = new THREE.AnimationMixer(root), legs = {}, top = {}, ref = {};
         gltf.animations.forEach((clip) => {
@@ -200,15 +222,32 @@ const Vadim = (() => {
             hipsBone.updateWorldMatrix(false, true);
             feet.forEach((f, i) => legIK(f, keep[i].p, keep[i].r));
         }
+        const body = { root, parts: PARTS.map(([a, b, r]) => [find(new RegExp(a + '$')), find(new RegExp(b + '$')), r]).filter(([a, b]) => a && b) };
+        function stepOnBodies(dt) {
+            if (!bodies.size && !feet[0].h && !feet[1].h) return;
+            root.updateWorldMatrix(true, true);
+            const marks = feet.map((f) => {
+                const p = at(f.foot), goal = ground(p.x, p.z);
+                f.h = (f.h || 0) + (goal - (f.h || 0)) * Math.min(1, dt * 14);
+                if (f.h < 0.005) f.h = 0;
+                return { p, r: f.foot.getWorldQuaternion(new THREE.Quaternion()) };
+            });
+            const lift = Math.max(feet[0].h, feet[1].h) * 0.7;
+            if (!lift) return;
+            const hips = at(hipsBone); hips.y += lift;
+            hipsBone.position.copy(hipsBone.parent.worldToLocal(hips));
+            hipsBone.updateWorldMatrix(false, true);
+            feet.forEach((f, i) => { marks[i].p.y += f.h; legIK(f, marks[i].p, marks[i].r); });
+        }
         function die(name) {
             if (dead || !legs[name]) return;
-            dead = true; proc = null; since = 9; shot = hold = stop = 0; legsYaw = 0;
+            dead = true; bodies.add(body); proc = null; since = 9; shot = hold = stop = 0; legsYaw = 0;
             if (forend) forend.position.z = 0;
             Object.values(flinch).forEach((a) => a.stop());
             feet.forEach((f) => { f.plant = null; f.step = 1; });
             play('legs', legs[name], true); play('top', top[name], true);
         }
-        function revive() { if (!dead) return; dead = false; mixer.stopAllAction(); delete cur.legs; delete cur.top; update(0, false, false); }
+        function revive() { if (!dead) return; dead = false; bodies.delete(body); mixer.stopAllAction(); delete cur.legs; delete cur.top; update(0, false, false); }
         let walking = false;
         function update(dt, moving, aiming) {
             walking = moving;
@@ -246,6 +285,7 @@ const Vadim = (() => {
             if (proc) bendBody();
             plantFeet(dt, !moving && !stop);
             if (proc && !moving) buckle();
+            stepOnBodies(dt);
             reload(dt);
         }
         function shoot() {
@@ -580,5 +620,5 @@ const Vadim = (() => {
         o.speed = (o.speed || 0) + (step / Math.max(dt, 0.001) - (o.speed || 0)) * Math.min(1, dt * 8);
         return (o.moving = o.speed > (o.moving ? 0.5 : 1.3));
     }
-    return { create, fireStick, crumble, assemble, follow, shotFx, blood };
+    return { create, fireStick, crumble, assemble, follow, shotFx, blood, ground };
 })();
