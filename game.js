@@ -30,7 +30,7 @@ const Game = (() => {
     let mouseAim = false, lastFacing = 0, faceUntil = 0;
     const STAMINA_MAX = 100, STAMINA_DRAIN = 16, STAMINA_RECOVER = 8;
     const WALK_SPEED = 5.2, RUN_SPEED = WALK_SPEED * 1.8;
-    let stamina = STAMINA_MAX, sprintWanted = false, sprintLocked = false;
+    let stamina = STAMINA_MAX, sprintWanted = false, sprintCooldown = 0;
     const fire = Vadim.fireStick(screen, (dir) => shootMonster(dir));
 
     // ---------- текстуры (рисуются на лету) ----------
@@ -262,13 +262,12 @@ const Game = (() => {
         if (staminaBar) {
             staminaBar.setAttribute('aria-valuenow', value.toFixed(0));
             staminaBar.dataset.empty = value <= 0 ? 'true' : 'false';
-            staminaBar.dataset.locked = sprintLocked ? 'true' : 'false';
+            staminaBar.dataset.locked = sprintCooldown > 0 ? 'true' : 'false';
         }
     }
     function paintRunButton(active = false) {
         if (!runButton) return;
         runButton.classList.toggle('active', active);
-        runButton.classList.toggle('locked', sprintLocked);
         runButton.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
     function setSprintWanted(value) {
@@ -278,22 +277,21 @@ const Game = (() => {
     function resetStamina() {
         stamina = STAMINA_MAX;
         sprintWanted = false;
-        sprintLocked = false;
+        sprintCooldown = 0;
         paintStamina();
         paintRunButton(false);
     }
     function updateSprint(dt, moving, requested) {
-        let sprinting = requested && moving && !downed && !sprintLocked;
+        sprintCooldown = Math.max(0, sprintCooldown - dt);
+        let sprinting = requested && moving && !downed && sprintCooldown <= 0;
         if (sprinting) {
             stamina = Math.max(0, stamina - STAMINA_DRAIN * dt);
             if (stamina <= 0) {
-                sprintLocked = true;
-                sprintWanted = false;
+                sprintCooldown = 15;
                 sprinting = false;
             }
         } else {
             stamina = Math.min(STAMINA_MAX, stamina + STAMINA_RECOVER * dt);
-            if (sprintLocked && stamina >= STAMINA_MAX) sprintLocked = false;
         }
         paintStamina();
         paintRunButton(sprintWanted && !downed);
