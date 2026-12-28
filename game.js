@@ -26,7 +26,7 @@ const Game = (() => {
     const activePointers = new Map();
     let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null;
     // Атмосферные эффекты карты всегда включены. Переключателя отключения в игре нет.
-    let pixelShaderOn = true, cleanView = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
+    let cleanView = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     let hemiLight = null, sunLight = null, sky = null, clouds = null, mist = null;
     let skyAttribute = null, skyPosition = null, skyLastUpdate = -1, atmospherePhase = 0;
     let cloudLayers = [], mistLayers = [], mapMaterialBases = [];
@@ -548,29 +548,15 @@ const Game = (() => {
         }
         pixelShaderTarget = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true });
         pixelShaderMaterial = new THREE.ShaderMaterial({
-            uniforms: { tDiffuse: { value: null }, uResolution: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } },
+            uniforms: { tDiffuse: { value: null } },
             vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position, 1.0); }',
             fragmentShader: `
                 precision mediump float;
                 uniform sampler2D tDiffuse;
-                uniform vec2 uResolution;
-                uniform float uTime;
                 varying vec2 vUv;
-                float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
                 void main() {
-                    vec2 uv = vUv;
-                    float row = floor(uv.y * uResolution.y / 8.0);
-                    float tear = step(0.972, hash(vec2(row, floor(uTime * 11.0))));
-                    float tearOffset = (hash(vec2(row, floor(uTime * 23.0))) - 0.5) * 0.055 * tear;
-                    uv.x = clamp(uv.x + tearOffset, 0.0, 1.0);
-                    vec2 cell = vec2(2.56) / uResolution;
-                    uv = (floor(uv / cell) + 0.5) * cell;
-                    vec4 color = texture2D(tDiffuse, uv);
-                    float speck = step(0.997, hash(floor(vUv * uResolution / 2.0) + floor(uTime * 31.0)));
-                    float scan = 0.92 + 0.08 * step(0.5, fract(vUv.y * uResolution.y * 0.5));
-                    color.rgb *= scan;
-                    color.rgb = mix(color.rgb, vec3(0.32, 1.0, 0.42), speck * 0.75 + tear * 0.12);
-                    gl_FragColor = color;
+                    gl_FragColor = texture2D(tDiffuse, vUv);
+                    #include <encodings_fragment>
                 }
             `,
             depthTest: false,
@@ -582,9 +568,7 @@ const Game = (() => {
         quad.frustumCulled = false;
         pixelShaderScene.add(quad);
     }
-    function renderGame(now) {
-        if (!pixelShaderOn || !pixelShaderMaterial) { renderer.render(scene, camera); return; }
-        pixelShaderMaterial.uniforms.uTime.value = now * 0.001;
+    function renderGame() {
         pixelShaderMaterial.uniforms.tDiffuse.value = pixelShaderTarget.texture;
         renderer.setRenderTarget(pixelShaderTarget);
         renderer.render(scene, camera);
@@ -596,7 +580,8 @@ const Game = (() => {
     let DistrictWorldScene;
     function build(init) {
         world = init;
-        renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: false });
+        renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: true });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
         renderer.outputEncoding = THREE.sRGBEncoding;
         makePixelShaderPass();
         scene = new THREE.Scene();
@@ -625,10 +610,12 @@ const Game = (() => {
     }
     function resize() {
         if (!renderer) return;
-        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = 0.70;   // чуть более чёткая картинка
-        const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
-        renderer.setSize(rw, rh, false); camera.aspect = w / h; camera.updateProjectionMatrix();
-        if (pixelShaderTarget) { pixelShaderTarget.setSize(rw, rh); pixelShaderMaterial.uniforms.uResolution.value.set(rw, rh); }
+        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight;
+        renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+        if (pixelShaderTarget) pixelShaderTarget.setSize(
+            Math.max(1, Math.ceil(w * renderer.getPixelRatio() / 2.55)),
+            Math.max(1, Math.ceil(h * renderer.getPixelRatio() / 2.55))
+        );
     }
 
     // ---------- сеть ----------
