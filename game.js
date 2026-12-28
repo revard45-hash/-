@@ -563,7 +563,7 @@ const Game = (() => {
                     float tear = step(0.972, hash(vec2(row, floor(uTime * 11.0))));
                     float tearOffset = (hash(vec2(row, floor(uTime * 23.0))) - 0.5) * 0.055 * tear;
                     uv.x = clamp(uv.x + tearOffset, 0.0, 1.0);
-                    vec2 cell = vec2(4.0) / uResolution;
+                    vec2 cell = vec2(3.2) / uResolution;
                     uv = (floor(uv / cell) + 0.5) * cell;
                     vec4 color = texture2D(tDiffuse, uv);
                     float speck = step(0.997, hash(floor(vUv * uResolution / 2.0) + floor(uTime * 31.0)));
@@ -625,7 +625,7 @@ const Game = (() => {
     }
     function resize() {
         if (!renderer) return;
-        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = 0.62;   // лёгкая пиксельность
+        const w = screen.clientWidth || innerWidth, h = screen.clientHeight || innerHeight, k = 0.70;   // чуть более чёткая картинка
         const rw = Math.max(1, Math.round(w * k)), rh = Math.max(1, Math.round(h * k));
         renderer.setSize(rw, rh, false); camera.aspect = w / h; camera.updateProjectionMatrix();
         if (pixelShaderTarget) { pixelShaderTarget.setSize(rw, rh); pixelShaderMaterial.uniforms.uResolution.value.set(rw, rh); }
