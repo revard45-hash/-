@@ -563,7 +563,7 @@ const Game = (() => {
                     float tear = step(0.972, hash(vec2(row, floor(uTime * 11.0))));
                     float tearOffset = (hash(vec2(row, floor(uTime * 23.0))) - 0.5) * 0.055 * tear;
                     uv.x = clamp(uv.x + tearOffset, 0.0, 1.0);
-                    vec2 cell = vec2(3.2) / uResolution;
+                    vec2 cell = vec2(2.56) / uResolution;
                     uv = (floor(uv / cell) + 0.5) * cell;
                     vec4 color = texture2D(tDiffuse, uv);
                     float speck = step(0.997, hash(floor(vUv * uResolution / 2.0) + floor(uTime * 31.0)));
