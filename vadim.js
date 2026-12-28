@@ -136,21 +136,40 @@ const Vadim = (() => {
             });
         }
         // ноги шагают туда, куда реально движется персонаж; корпус смотрит, куда смотрел
-        let last = null, legsYaw = 0, rel = 0, back = false;
+        let last = null, legsYaw = 0, rel = 0;
         function steerLegs(dt, moving) {
             root.updateWorldMatrix(true, false);
             const p = at(root);
-            if (last && moving && dt > 0 && Math.hypot(p.x - last.x, p.z - last.z) / dt > 0.6) rel = wrap(Math.atan2(p.x - last.x, p.z - last.z) - bodyYaw());
+            if (last && moving && dt > 0) {
+                const dx = p.x - last.x, dz = p.z - last.z;
+                if (Math.hypot(dx, dz) / dt > 0.25) rel = wrap(Math.atan2(dx, dz) - bodyYaw());
+            }
             last = p;
-            back = moving && Math.abs(rel) > (back ? 1.6 : 1.95);   // назад: шаг проигрывается задом наперёд
-            const goal = moving ? Math.max(-1.3, Math.min(1.3, back ? wrap(rel - Math.PI) : rel)) : 0;
-            legsYaw += (goal - legsYaw) * (1 - Math.exp(-dt * 9));
+            const goal = moving ? rel : 0;
+            legsYaw = wrap(legsYaw + wrap(goal - legsYaw) * (1 - Math.exp(-dt * 11)));
         }
         function twist() {
             if (Math.abs(legsYaw) < 0.001) return;
             hipsBone.updateWorldMatrix(true, true);
             turnBone(hipsBone, new THREE.Quaternion().setFromAxisAngle(UP, legsYaw));
             turnBone(spine, new THREE.Quaternion().setFromAxisAngle(UP, -legsYaw));
+        }
+        let swayPhase = 0, swayAmount = 0;
+        function aimRunSway(dt, moving, aiming) {
+            const active = moving && running && aiming;
+            const target = active ? 1 : 0;
+            swayAmount += (target - swayAmount) * (1 - Math.exp(-dt * 10));
+            if (active) swayPhase += dt * 10.5;
+            if (swayAmount < 0.001) return;
+            const yaw = bodyYaw();
+            const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+            const ahead = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+            const q = (axis, angle) => new THREE.Quaternion().setFromAxisAngle(axis, angle);
+            const roll = Math.sin(swayPhase) * 0.055 * swayAmount;
+            const pitch = Math.cos(swayPhase * 2) * 0.028 * swayAmount;
+            const yawSway = Math.sin(swayPhase + Math.PI / 2) * 0.035 * swayAmount;
+            turnBone(spine, q(ahead, roll).premultiply(q(side, pitch)).premultiply(q(UP, yawSway)));
+            turnBone(headBone, q(ahead, -roll * 0.35).premultiply(q(UP, -yawSway * 0.45)));
         }
         // отдача и перезарядка: вскинуть ружьё, отвести цевьё левой рукой назад и вернуть
         let since = 9;
@@ -273,7 +292,7 @@ const Vadim = (() => {
         }
         function die(name) {
             if (dead || !legs[name]) return;
-            dead = true; bodies.add(body); proc = null; since = 9; shot = hold = stop = 0; legsYaw = 0;
+            dead = true; bodies.add(body); proc = null; since = 9; shot = hold = stop = 0; legsYaw = rel = 0; last = null;
             if (forend) forend.position.z = 0;
             Object.values(flinch).forEach((a) => a.stop());
             feet.forEach((f) => { f.plant = null; f.step = 1; });
@@ -304,7 +323,8 @@ const Vadim = (() => {
             play('top', top[topName], topName === 'Shot_Recoil' || topName === 'Stop_Walking' || topName === 'Reload');
             if (startStop) { legs.Stop_Walking.time = 1.8; top.Stop_Walking.time = 1.8; }
             steerLegs(dt, moving);
-            legs.Walk_With_Rifle.timeScale = back ? -1.8 : 1.8; top.Walk_With_Rifle.timeScale = 1.8;   // темп шагов под скорость игрока
+            legs.Walk_With_Rifle.timeScale = 1.8; top.Walk_With_Rifle.timeScale = 1.8;   // темп шагов под скорость игрока
+            legs.Rifle_Run.timeScale = 1.0; top.Rifle_Run.timeScale = 1.0;
             touched.forEach((x) => x.b.quaternion.copy(x.q));
                 hipsBone.position.copy(hipsRest);
             mixer.update(dt);
@@ -313,6 +333,7 @@ const Vadim = (() => {
             // корпус целится прямо, даже когда бёдра крутятся от шага
             if ((aim || reloading) && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
             twist();
+            aimRunSway(dt, moving, aim);
             alignGun();
             if (proc && (procT += dt) >= proc.time) proc = null;
             if (proc) bendBody();

@@ -270,11 +270,10 @@ const Game = (() => {
         runButton.classList.toggle('active', active);
         runButton.classList.toggle('locked', sprintLocked);
         runButton.setAttribute('aria-pressed', active ? 'true' : 'false');
-        runButton.setAttribute('aria-disabled', sprintLocked ? 'true' : 'false');
     }
     function setSprintWanted(value) {
         sprintWanted = !!value;
-        paintRunButton(sprintWanted && !sprintLocked && !downed);
+        paintRunButton(sprintWanted && !downed);
     }
     function resetStamina() {
         stamina = STAMINA_MAX;
@@ -297,7 +296,7 @@ const Game = (() => {
             if (sprintLocked && stamina >= STAMINA_MAX) sprintLocked = false;
         }
         paintStamina();
-        paintRunButton(requested && !sprintLocked && !downed);
+        paintRunButton(sprintWanted && !downed);
         return sprinting;
     }
     function makeMonster() {
@@ -674,14 +673,7 @@ const Game = (() => {
     addEventListener('blur', () => { mouseAim = false; });
     addEventListener('blur', () => Object.keys(keys).forEach((key) => { keys[key] = false; }));
     document.getElementById('g-shoot').addEventListener('click', () => shootMonster());
-    if (runButton) {
-        runButton.addEventListener('pointerdown', (e) => {
-            e.preventDefault();
-            runButton.setPointerCapture?.(e.pointerId);
-            setSprintWanted(true);
-        });
-        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((type) => runButton.addEventListener(type, () => setSprintWanted(false)));
-    }
+    runButton?.addEventListener('click', () => setSprintWanted(!sprintWanted));
     document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
         if (!pixelShaderAllowed) return;
         pixelShaderOn = false;
