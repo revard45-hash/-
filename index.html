@@ -164,6 +164,7 @@
     <div id="screen-game" class="screen">
         <canvas id="gl"></canvas>
         <div id="hud"></div>
+        <div id="g-stamina" role="meter" aria-label="Выносливость" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span>ВЫНОСЛИВОСТЬ</span><i></i></div>
         <button id="g-exit">✖</button>
         <div id="g-hint"></div>
         <button id="g-shader-toggle" class="old-btn" type="button" hidden>ПОМЕХИ: ВЫКЛ</button>
@@ -171,6 +172,7 @@
         <div id="g-dig"><i></i></div>
         <button class="old-btn" id="g-act"></button>
         <div id="joy"><i><svg viewBox="0 0 24 24" width="40" height="40" fill="#fff"><path d="M7 2h7v10l6 3c1.5.7 2 1.8 2 3v1H7z"/><path d="M7 20.5h15V22H7z"/></svg></i></div>
+        <button id="g-run" type="button" aria-pressed="false">БЕГ</button>
     </div>
     <nav id="tabs">
         <button data-screen="screen-list" class="on">☎ Связь</button>
@@ -190,11 +192,11 @@
     <script src="SkeletonUtils.js?v=1"></script>
     <script src="sections.js?v=7"></script>
     <script src="voice.js?v=2"></script>
-    <script src="vadim.js?v=21"></script>
+    <script src="vadim.js?v=22"></script>
     <script src="npc.js?v=2"></script>
     <script src="district-rules.js?v=1"></script>
     <script src="district-world.js?v=1"></script>
-    <script src="game.js?v=45"></script>
+    <script src="game.js?v=46"></script>
     <script>
         (() => {
             const game = document.getElementById('screen-game'), fit = () => window.dispatchEvent(new Event('resize'));
@@ -232,6 +234,7 @@
         #hud, #g-hint { display: none !important; }
         #joy { width: 150px !important; height: 150px !important; }
         #joy i { width: 60px !important; height: 60px !important; display: flex; align-items: center; justify-content: center; }
+        #g-run { left: 85px !important; right: auto !important; transform: translateX(-50%) !important; bottom: calc(176px + env(safe-area-inset-bottom)) !important; }
         #screen-game #g-act, #screen-game #g-shoot { left: 50% !important; right: auto !important; transform: translateX(-50%); width: auto !important; min-width: 0; max-width: 46%; margin: 0; padding: 7px 14px; font-size: 13px; z-index: 7; }
         #screen-game #g-act { bottom: calc(10px + env(safe-area-inset-bottom)) !important; }
         #screen-game #g-shoot { bottom: calc(52px + env(safe-area-inset-bottom)) !important; }

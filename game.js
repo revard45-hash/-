@@ -3,6 +3,8 @@ const Game = (() => {
     const showToast = () => {};   // внутри игры всплывающих сообщений и подсказок нет
     const screen = document.getElementById('screen-game');
     const hud = document.getElementById('hud'), hint = document.getElementById('g-hint');
+    const staminaBar = document.getElementById('g-stamina'), staminaFill = staminaBar?.querySelector('i');
+    const runButton = document.getElementById('g-run');
     const actBtn = document.getElementById('g-act'), digBar = document.getElementById('g-dig');
     const joy = document.getElementById('joy'), knob = joy.firstElementChild;
     const gameLoading = document.createElement('div');
@@ -26,6 +28,8 @@ const Game = (() => {
     let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = true, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     const keys = {}, stick = { x: 0, z: 0 };
     let mouseAim = false, lastFacing = 0, faceUntil = 0;
+    const STAMINA_MAX = 100, STAMINA_DRAIN = 28, STAMINA_RECOVER = 22;
+    let stamina = STAMINA_MAX, sprintWanted = false, sprintLocked = false;
     const fire = Vadim.fireStick(screen, (dir) => shootMonster(dir));
 
     // ---------- текстуры (рисуются на лету) ----------
@@ -65,7 +69,7 @@ const Game = (() => {
         return new Promise((resolve) => {
             if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
             const loader = new THREE.GLTFLoader();
-            loader.load('vadim.glb?v=3', (g) => { fighterGltf = g; resolve(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); resolve(); });
+            loader.load('vadim.glb?v=4', (g) => { fighterGltf = g; resolve(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); resolve(); });
         });
     }
     // страшная окраска: ржавая текстура плюс цвет игрока
@@ -226,7 +230,7 @@ const Game = (() => {
         g.userData = { armL, armR, legL, legR, lb, name };
         return g;
     }
-    function animateHuman(g, moving, t) {
+    function animateHuman(g, moving, t, sprinting = moving) {
         const u = g.userData;
         if (u.anim) {
             // плавный разворот по кратчайшей дуге, не быстрее ~430° в секунду
@@ -236,7 +240,7 @@ const Game = (() => {
             g.rotation.y = u.yaw;
             // в клипе прицеливания ствол смотрит чуть левее, доворачиваем
             u.glb.rotation.y += ((u.aiming ? -0.22 : 0) - u.glb.rotation.y) * 0.2;
-            u.anim.setRun?.(moving);
+            u.anim.setRun?.(sprinting);
             u.anim.update(fdt, moving, u.aiming);
             return;
         }
@@ -249,6 +253,52 @@ const Game = (() => {
         const s = moving ? Math.sin(t * 9) * 0.8 : 0;
         u.armL.rotation.x = s; u.armR.rotation.x = -s; u.legL.rotation.x = -s; u.legR.rotation.x = s;
         if (!moving) { u.armL.rotation.x = u.armR.rotation.x = -1.3 + Math.sin(t * 2) * 0.05; }   // руки вперёд, как зомби
+    }
+
+    function paintStamina() {
+        const value = Math.max(0, Math.min(STAMINA_MAX, stamina));
+        if (staminaFill) staminaFill.style.width = `${value}%`;
+        if (staminaBar) {
+            staminaBar.setAttribute('aria-valuenow', value.toFixed(0));
+            staminaBar.dataset.empty = value <= 0 ? 'true' : 'false';
+            staminaBar.dataset.locked = sprintLocked ? 'true' : 'false';
+        }
+    }
+    function paintRunButton(active = false) {
+        if (!runButton) return;
+        runButton.classList.toggle('active', active);
+        runButton.classList.toggle('locked', sprintLocked);
+        runButton.setAttribute('aria-pressed', active ? 'true' : 'false');
+        runButton.setAttribute('aria-disabled', sprintLocked ? 'true' : 'false');
+    }
+    function setSprintWanted(value) {
+        if (value && sprintLocked) return;
+        sprintWanted = !!value;
+        paintRunButton(sprintWanted && !sprintLocked && !downed);
+    }
+    function resetStamina() {
+        stamina = STAMINA_MAX;
+        sprintWanted = false;
+        sprintLocked = false;
+        paintStamina();
+        paintRunButton(false);
+    }
+    function updateSprint(dt, moving, requested) {
+        let sprinting = requested && moving && !downed && !sprintLocked;
+        if (sprinting) {
+            stamina = Math.max(0, stamina - STAMINA_DRAIN * dt);
+            if (stamina <= 0) {
+                sprintLocked = true;
+                sprintWanted = false;
+                sprinting = false;
+            }
+        } else {
+            stamina = Math.min(STAMINA_MAX, stamina + STAMINA_RECOVER * dt);
+            if (sprintLocked && stamina >= STAMINA_MAX) sprintLocked = false;
+        }
+        paintStamina();
+        paintRunButton(requested && !sprintLocked && !downed);
+        return sprinting;
     }
     function makeMonster() {
         const g = new THREE.Group(), black = mat(T.dark);
@@ -453,13 +503,13 @@ const Game = (() => {
         const m = modelOf(d.id);
         if (!m) return;
         setHp(m, 0); m.userData.anim?.die(d.clip);
-        if (m === mine) { downed = true; stopStick(); fire.reset(); mouseAim = false; }
+        if (m === mine) { downed = true; setSprintWanted(false); stopStick(); fire.reset(); mouseAim = false; }
     }
     function onRespawn(d) {
         const m = modelOf(d.id);
         if (!m) return;
         setHp(m, 100); m.userData.anim?.revive();
-        if (m === mine) { downed = false; intro = performance.now(); }
+        if (m === mine) { downed = false; resetStamina(); intro = performance.now(); }
         else { m.visible = false; others.get(d.id).snap = true; }   // тело пропадает, потом собирается из песка на точке возрождения
     }
     function onNpc(d) {
@@ -524,10 +574,12 @@ const Game = (() => {
         let iz = stick.z + (keys.s || keys.ArrowDown ? 1 : 0) - (keys.w || keys.ArrowUp ? 1 : 0);
         if (downed) ix = iz = 0;   // убитый не двигается
         const len = Math.hypot(ix, iz), moving = len > 0.15;
+        const sprintRequested = sprintWanted || keys.shift || keys.Shift;
+        const sprinting = updateSprint(dt, moving, sprintRequested);
         if (moving) {
             const moveX = ix * Math.cos(cameraYaw) + iz * Math.sin(cameraYaw);
             const moveZ = -ix * Math.sin(cameraYaw) + iz * Math.cos(cameraYaw);
-            const k = Math.min(1, len) / len * 5.2 * dt;
+            const k = Math.min(1, len) / len * (sprinting ? 8.2 : 5.2) * dt;
             [obj.x, obj.z] = DistrictRules.move(obj.x, obj.z, obj.x + moveX * k, obj.z + moveZ * k);
             obj.ry = Math.atan2(moveX, moveZ);
         }
@@ -535,9 +587,9 @@ const Game = (() => {
         if (aiming) { obj.ry = aimFacing(fire.aiming ? fire : null); lastFacing = obj.ry; }
         else if (!downed && now < faceUntil) obj.ry = lastFacing;
         mine.userData.aiming = aiming;
-        mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk);
+        mine.position.set(obj.x, 0, obj.z); mine.rotation.y = obj.ry; animateHuman(mine, moving, walk, sprinting);
         setLabel(mine.userData.lb, `${tgUser?.first_name || 'Я'}${info.pocket ? ' · ' + info.pocket : ''}`);
-        if (now - sent > 60) { sent = now; socket.volatile.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: mine.userData.aiming || now < faceUntil ? 1 : 0 }); }
+        if (now - sent > 60) { sent = now; socket.volatile.emit('world:move', { x: obj.x, z: obj.z, ry: obj.ry, aim: mine.userData.aiming || now < faceUntil ? 1 : 0, run: sprinting ? 1 : 0 }); }
         for (const [id, o] of others) {
             const mv = Vadim.follow(o, now, dt);
             setMic(o.m, o.mic, window.Voice?.level(id) || 0);
@@ -622,6 +674,7 @@ const Game = (() => {
     addEventListener('blur', () => { mouseAim = false; });
     addEventListener('blur', () => Object.keys(keys).forEach((key) => { keys[key] = false; }));
     document.getElementById('g-shoot').addEventListener('click', () => shootMonster());
+    runButton?.addEventListener('click', () => setSprintWanted(!sprintWanted));
     document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
         if (!pixelShaderAllowed) return;
         pixelShaderOn = false;
@@ -644,6 +697,7 @@ const Game = (() => {
     controlsMenu.setAttribute('aria-labelledby', 'g-controls-title');
     controlsMenu.innerHTML = `<div class="gc-card"><h2 id="g-controls-title">УПРАВЛЕНИЕ</h2><dl>
         <dt>WASD / стрелки</dt><dd>Движение</dd>
+        <dt>Shift</dt><dd>Бег, пока есть выносливость</dd>
         <dt>Мышь</dt><dd>Поворот камеры</dd>
         <dt>ЛКМ / F / пробел</dt><dd>Выстрел</dd>
         <dt>ПКМ (держать)</dt><dd>Прицеливание</dd>
@@ -809,6 +863,7 @@ const Game = (() => {
         if (running || !socket?.connected || !socket.authenticated) return;
         if (desktop && !desktopApproved) { showControls(); return; }
         menuLeaving = false;
+        resetStamina();
         running = true;
         gameLoading.hidden = false;
         gameLoadingText.textContent = 'Подключаемся к миру…';
@@ -845,6 +900,7 @@ const Game = (() => {
         document.body.classList.remove('game-clean-view');
         Object.entries(handlers).forEach(([e, f]) => socket.off(e, f));
         socket.emit('world:leave'); stopStick(); Npc.detach(); fire.reset(); mouseAim = false;
+        resetStamina();
         activePointers.clear(); cameraDrag = null; pinchStartDistance = 0;
         Object.keys(keys).forEach((key) => { keys[key] = false; });
         if (monster) monster.userData.t = null;
