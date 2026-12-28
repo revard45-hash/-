@@ -167,7 +167,6 @@
         <div id="g-stamina" role="meter" aria-label="Выносливость" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span>ВЫНОСЛИВОСТЬ</span><i></i></div>
         <button id="g-exit">✖</button>
         <div id="g-hint"></div>
-        <button id="g-shader-toggle" class="old-btn" type="button" hidden>ПОМЕХИ: ВЫКЛ</button>
         <button id="g-shoot" class="old-btn" type="button">СТРЕЛЯТЬ</button>
         <div id="g-dig"><i></i></div>
         <button class="old-btn" id="g-act"></button>
@@ -215,7 +214,6 @@
     <style>
         body.in-game::before, body.in-game::after { display: none !important; }
         body.in-game .screen { animation: none !important; }
-        #g-shader-toggle { display: none !important; }
         #rotate { display: none; position: fixed; inset: 0; z-index: 9000; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: radial-gradient(circle at 50% 40%, #3a0606, #070000 70%); color: #fff; font-family: sans-serif; text-align: center; padding: 24px; }
         .r-phone { width: 86px; height: 160px; padding: 8px; box-sizing: border-box; border: 4px solid #ff8a2a; border-radius: 18px; box-shadow: 0 0 30px rgba(255,110,20,.55), inset 0 0 12px rgba(255,110,20,.4); animation: r-turn 2.8s cubic-bezier(.65,0,.35,1) infinite; margin-bottom: 8px; }
         .r-screen { width: 100%; height: 100%; border-radius: 8px; background: linear-gradient(160deg, #5a0d0d, #140202); display: flex; align-items: center; justify-content: center; }

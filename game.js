@@ -25,7 +25,18 @@ const Game = (() => {
     let cameraYaw = 0, cameraPitch = 0.75, cameraDistance = 9.5, cameraDrag = null, lastShot = 0;
     const activePointers = new Map();
     let pinchStartDistance = 0, pinchStartCameraDistance = cameraDistance, jid = null;
-    let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = true, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
+    // Атмосферные эффекты карты всегда включены. Переключателя отключения в игре нет.
+    let pixelShaderOn = true, cleanView = false, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
+    let hemiLight = null, sunLight = null, sky = null, clouds = null, mist = null;
+    let skyAttribute = null, skyPosition = null, skyLastUpdate = -1, atmospherePhase = 0;
+    let cloudLayers = [], mistLayers = [], mapMaterialBases = [];
+    const nightTop = new THREE.Color(0x2b1015), dayTop = new THREE.Color(0x202329);
+    const nightHorizon = new THREE.Color(0x653039), dayHorizon = new THREE.Color(0x303238);
+    const nightFog = new THREE.Color(0x54272d), dayFog = new THREE.Color(0x333539);
+    const nightLight = new THREE.Color(0xad8588), dayLight = new THREE.Color(0x686970);
+    const nightGround = new THREE.Color(0x45343a), dayGround = new THREE.Color(0x343338);
+    const nightTint = new THREE.Color(0xd2a9ad), dayTint = new THREE.Color(0x99999e);
+    const atmosphereTmp = new THREE.Color(), atmosphereHorizon = new THREE.Color(), atmosphereTop = new THREE.Color(), atmosphereTint = new THREE.Color();
     const keys = {}, stick = { x: 0, z: 0 };
     let mouseAim = false, lastFacing = 0, faceUntil = 0;
     const STAMINA_MAX = 100, STAMINA_DRAIN = 16, STAMINA_RECOVER = 8;
@@ -60,6 +71,137 @@ const Game = (() => {
         };
     }
     const mat = (map, extra) => new THREE.MeshLambertMaterial({ map, ...extra });
+
+    function makeCloudTexture() {
+        const size = 256, c = document.createElement('canvas'); c.width = c.height = size;
+        const g = c.getContext('2d'), image = g.createImageData(size, size);
+        const hash = (x, y) => {
+            let n = Math.imul(x + 137, 374761393) ^ Math.imul(y + 59, 668265263);
+            n = Math.imul(n ^ (n >>> 13), 1274126177);
+            return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+        };
+        const noise = (x, y, period) => {
+            const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+            const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+            const h = (a, b) => hash((a % period + period) % period, (b % period + period) % period);
+            return (h(ix, iy) * (1 - u) + h(ix + 1, iy) * u) * (1 - v) + (h(ix, iy + 1) * (1 - u) + h(ix + 1, iy + 1) * u) * v;
+        };
+        for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+            let value = 0, weight = 0;
+            for (const [frequency, amplitude] of [[4, .48], [8, .26], [16, .15], [32, .075]]) {
+                value += noise(x / size * frequency, y / size * frequency, frequency) * amplitude;
+                weight += amplitude;
+            }
+            const i = (y * size + x) * 4, alpha = Math.max(0, Math.min(1, (value / weight - .30) / .42));
+            image.data[i] = image.data[i + 1] = image.data[i + 2] = 255;
+            image.data[i + 3] = Math.round(255 * alpha);
+        }
+        g.putImageData(image, 0, 0);
+        const texture = new THREE.CanvasTexture(c);
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(2, 2);
+        return texture;
+    }
+
+    function registerMapMaterials(root) {
+        mapMaterialBases = [];
+        root.traverse((object) => {
+            if (!object.isMesh) return;
+            const materials = Array.isArray(object.material) ? object.material : [object.material];
+            for (const material of materials) {
+                if (!material?.color || mapMaterialBases.some((entry) => entry.material === material)) continue;
+                mapMaterialBases.push({ material, base: material.color.clone() });
+            }
+        });
+    }
+
+    function buildAtmosphere() {
+        const skyGeometry = new THREE.SphereGeometry(900, 32, 16);
+        const colors = new Float32Array(skyGeometry.attributes.position.count * 3);
+        skyGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        sky = new THREE.Mesh(skyGeometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+        sky.renderOrder = -10;
+        skyPosition = skyGeometry.attributes.position;
+        skyAttribute = skyGeometry.attributes.color;
+        scene.add(sky);
+
+        const texture = makeCloudTexture();
+        clouds = new THREE.Group();
+        const cloudSphereTexture = texture.clone();
+        cloudSphereTexture.repeat.set(4, 2); cloudSphereTexture.needsUpdate = true;
+        const cloudSphere = new THREE.Mesh(new THREE.SphereGeometry(860, 32, 16), new THREE.MeshBasicMaterial({
+            map: cloudSphereTexture, transparent: true, side: THREE.BackSide, depthWrite: false, fog: false, opacity: .48
+        }));
+        cloudSphere.renderOrder = -5; clouds.add(cloudSphere);
+        for (let i = 0; i < 2; i++) {
+            const layerTexture = texture.clone(); layerTexture.needsUpdate = true;
+            const layer = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1800), new THREE.MeshBasicMaterial({
+                map: layerTexture, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false
+            }));
+            layer.rotation.x = -Math.PI / 2; layer.position.y = 95 + i * 55; layer.renderOrder = 1 + i;
+            clouds.add(layer); cloudLayers.push(layer);
+        }
+        scene.add(clouds);
+        mist = new THREE.Group();
+        for (let i = 0; i < 2; i++) {
+            const layerTexture = texture.clone(); layerTexture.repeat.set(3, 3); layerTexture.needsUpdate = true;
+            const layer = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshBasicMaterial({
+                map: layerTexture, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false
+            }));
+            layer.rotation.x = -Math.PI / 2; layer.position.y = .38 + i * 2.8; layer.renderOrder = 3 + i;
+            mist.add(layer); mistLayers.push(layer);
+        }
+        scene.add(mist);
+    }
+
+    function updateAtmosphere(now, dt) {
+        atmospherePhase = (atmospherePhase + dt / 150) % 1;
+        const day = atmospherePhase < .5 ? atmospherePhase * 2 : 2 - atmospherePhase * 2;
+        const daylight = day * day * (3 - 2 * day);
+        atmosphereHorizon.copy(nightHorizon).lerp(dayHorizon, daylight);
+        atmosphereTop.copy(nightTop).lerp(dayTop, daylight);
+        atmosphereTmp.copy(atmosphereHorizon).lerp(atmosphereTop, .25);
+        scene.background.copy(atmosphereTmp);
+        scene.fog.color.copy(nightFog).lerp(dayFog, daylight);
+        scene.fog.density = .00145 + .00115 * (1 - daylight);
+        hemiLight.color.copy(nightLight).lerp(dayLight, daylight);
+        hemiLight.groundColor.copy(nightGround).lerp(dayGround, daylight);
+        hemiLight.intensity = .9 + .55 * daylight;
+        sunLight.color.copy(nightLight).lerp(dayLight, daylight);
+        sunLight.intensity = .65 + 1.35 * daylight;
+        if (sky) {
+            sky.position.copy(camera.position);
+            if (now - skyLastUpdate > 140 || skyLastUpdate < 0) {
+                skyLastUpdate = now;
+                for (let i = 0; i < skyPosition.count; i++) {
+                    const y = skyPosition.getY(i) / 900;
+                    atmosphereTmp.copy(atmosphereHorizon).lerp(y > 0 ? atmosphereTop : scene.fog.color, Math.max(0, Math.min(1, Math.abs(y))));
+                    skyAttribute.setXYZ(i, atmosphereTmp.r, atmosphereTmp.g, atmosphereTmp.b);
+                }
+                skyAttribute.needsUpdate = true;
+                atmosphereTint.copy(nightTint).lerp(dayTint, daylight);
+                for (const { material, base } of mapMaterialBases) material.color.copy(base).multiply(atmosphereTint);
+            }
+        }
+        if (clouds) {
+            clouds.children[0].position.copy(camera.position);
+            clouds.children[0].material.color.copy(new THREE.Color(0x28151a)).lerp(new THREE.Color(0x373940), daylight);
+            cloudLayers.forEach((layer, i) => {
+                layer.position.x = now * .001 * (i ? 1.7 : 1.1);
+                layer.position.z = now * .001 * (i ? .65 : -.45);
+                layer.material.color.copy(scene.fog.color).lerp(dayLight, .12 + .32 * daylight);
+                layer.material.opacity = (i ? .40 : .54) * (1 - Math.max(0, Math.min(1, (camera.position.y - 45) / 100)));
+            });
+        }
+        if (mist) {
+            mist.visible = true;
+            mistLayers.forEach((layer, i) => {
+                layer.position.x = now * .001 * (i ? .5 : -.35);
+                layer.material.color.copy(scene.fog.color);
+                layer.material.opacity = (i ? .055 : .08) * (1 - daylight * .65);
+            });
+        }
+    }
 
     // ---------- модели ----------
     function loadModels() {
@@ -395,10 +537,8 @@ const Game = (() => {
         g.add(stem, cap); return g;
     }
     function makePixelShaderPass() {
-        pixelShaderAllowed = String(tgUser?.id) === '1672727647';
         const button = document.getElementById('g-shader-toggle');
-        button.hidden = !pixelShaderAllowed;
-        if (!pixelShaderAllowed) return;
+        if (button) { button.hidden = true; button.disabled = true; }
         if (!document.getElementById('game-clean-view-style')) {
             const cleanStyle = document.createElement('style');
             cleanStyle.id = 'game-clean-view-style';
@@ -443,7 +583,6 @@ const Game = (() => {
         const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), pixelShaderMaterial);
         quad.frustumCulled = false;
         pixelShaderScene.add(quad);
-        button.textContent = 'УБРАТЬ ПОМЕХИ';
     }
     function renderGame(now) {
         if (!pixelShaderOn || !pixelShaderMaterial) { renderer.render(scene, camera); return; }
@@ -460,16 +599,20 @@ const Game = (() => {
     function build(init) {
         world = init;
         renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('gl'), antialias: false });
+        renderer.outputEncoding = THREE.sRGBEncoding;
         makePixelShaderPass();
         scene = new THREE.Scene();
-        scene.background = new THREE.Color(0xcbb7a5);
-        scene.fog = new THREE.FogExp2(0xcbb7a5, 0.002);
+        scene.background = nightFog.clone();
+        scene.fog = new THREE.FogExp2(nightFog.clone(), 0.0026);
         camera = new THREE.PerspectiveCamera(58, 1, 0.1, 1100);
-        scene.add(new THREE.HemisphereLight(0xffe6d1, 0x806b68, 1.7));
-        const sun = new THREE.DirectionalLight(0xffd5a5, 2);
-        sun.position.set(-100, 180, 90); scene.add(sun);
+        hemiLight = new THREE.HemisphereLight(nightLight, nightGround, .9);
+        sunLight = new THREE.DirectionalLight(nightLight, .65);
+        sunLight.position.set(-100, 180, 90);
+        scene.add(hemiLight, sunLight);
         torch = new THREE.PointLight(0xffaa66, 0.15, 15); scene.add(torch);
         scene.add(DistrictWorldScene);
+        registerMapMaterials(DistrictWorldScene);
+        buildAtmosphere();
         // банкомат Сбербанка и безопасный круг
         const [ax, az] = world.atm, atm = new THREE.Group();
         const box = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.6, 1.1), [mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), mat(null, { color: 0x14612b }), new THREE.MeshBasicMaterial({ map: T.atm }), mat(null, { color: 0x14612b })]);
@@ -649,6 +792,7 @@ const Game = (() => {
         }
         torch.position.set(obj.x, 4, obj.z + 1); torch.intensity = cleanView ? 1.0 : 1.0 + Math.random() * 0.25;
         DistrictWorld.update(camera.position);
+        updateAtmosphere(now, dt);
         renderGame(now);
     }
 
@@ -672,16 +816,6 @@ const Game = (() => {
     addEventListener('blur', () => Object.keys(keys).forEach((key) => { keys[key] = false; }));
     document.getElementById('g-shoot').addEventListener('click', () => shootMonster());
     runButton?.addEventListener('click', () => setSprintWanted(!sprintWanted));
-    document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
-        if (!pixelShaderAllowed) return;
-        pixelShaderOn = false;
-        cleanView = true;
-        document.body.classList.add('game-clean-view');
-        e.currentTarget.textContent = 'ПОМЕХИ УБРАНЫ';
-        e.currentTarget.setAttribute('aria-pressed', 'true');
-        e.currentTarget.disabled = true;
-        resize();
-    });
     const canvas = document.getElementById('gl');
     const desktop = matchMedia('(hover: hover) and (pointer: fine)').matches;
     let desktopApproved = false, hadLock = false, menuLeaving = false, lockUnavailable = !canvas.requestPointerLock;
