@@ -28,7 +28,8 @@ const Game = (() => {
     let pixelShaderAllowed = false, pixelShaderOn = false, cleanView = true, pixelShaderTarget = null, pixelShaderScene = null, pixelShaderCamera = null, pixelShaderMaterial = null;
     const keys = {}, stick = { x: 0, z: 0 };
     let mouseAim = false, lastFacing = 0, faceUntil = 0;
-    const STAMINA_MAX = 100, STAMINA_DRAIN = 28, STAMINA_RECOVER = 22;
+    const STAMINA_MAX = 100, STAMINA_DRAIN = 16, STAMINA_RECOVER = 8;
+    const WALK_SPEED = 5.2, RUN_SPEED = WALK_SPEED * 1.8;
     let stamina = STAMINA_MAX, sprintWanted = false, sprintLocked = false;
     const fire = Vadim.fireStick(screen, (dir) => shootMonster(dir));
 
@@ -69,7 +70,7 @@ const Game = (() => {
         return new Promise((resolve) => {
             if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
             const loader = new THREE.GLTFLoader();
-            loader.load('vadim.glb?v=4', (g) => { fighterGltf = g; resolve(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); resolve(); });
+            loader.load('vadim.glb?v=5', (g) => { fighterGltf = g; resolve(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); resolve(); });
         });
     }
     // страшная окраска: ржавая текстура плюс цвет игрока
@@ -230,7 +231,7 @@ const Game = (() => {
         g.userData = { armL, armR, legL, legR, lb, name };
         return g;
     }
-    function animateHuman(g, moving, t, sprinting = moving) {
+    function animateHuman(g, moving, t, sprinting = false) {
         const u = g.userData;
         if (u.anim) {
             // плавный разворот по кратчайшей дуге, не быстрее ~430° в секунду
@@ -272,7 +273,6 @@ const Game = (() => {
         runButton.setAttribute('aria-disabled', sprintLocked ? 'true' : 'false');
     }
     function setSprintWanted(value) {
-        if (value && sprintLocked) return;
         sprintWanted = !!value;
         paintRunButton(sprintWanted && !sprintLocked && !downed);
     }
@@ -527,14 +527,14 @@ const Game = (() => {
         clock = clock === null || Math.abs(lag - clock) > 1500 ? lag : Math.min(lag, clock + 2);
         const stamp = s.t ? s.t + clock : arrived;
         const seen = new Set();
-        for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim, hp, mic] of s.p) {
+        for (const [id, x, z, ry, name, hue, dig, pocket, skin, aim, hp, mic, run] of s.p) {
             seen.add(id);
             if (id === tgUser?.id) continue;
             let o = others.get(id);
             if (!o) { o = { m: human(hue, name, skin), buf: [], spawn: joined.delete(id) }; o.m.position.set(x, 0, z); scene.add(o.m); others.set(id, o); }
             o.buf.push({ t: stamp, x, z });
             if (o.buf.length > 30) o.buf.shift();
-            Object.assign(o, { try: ry, dig, pocket, name });
+            Object.assign(o, { try: ry, dig, pocket, name, sprinting: !!run });
             o.m.userData.aiming = !!aim;
             setHp(o.m, hp ?? 100);
             o.mic = !!mic;
@@ -579,7 +579,7 @@ const Game = (() => {
         if (moving) {
             const moveX = ix * Math.cos(cameraYaw) + iz * Math.sin(cameraYaw);
             const moveZ = -ix * Math.sin(cameraYaw) + iz * Math.cos(cameraYaw);
-            const k = Math.min(1, len) / len * (sprinting ? 8.2 : 5.2) * dt;
+            const k = Math.min(1, len) / len * (sprinting ? RUN_SPEED : WALK_SPEED) * dt;
             [obj.x, obj.z] = DistrictRules.move(obj.x, obj.z, obj.x + moveX * k, obj.z + moveZ * k);
             obj.ry = Math.atan2(moveX, moveZ);
         }
@@ -593,7 +593,7 @@ const Game = (() => {
         for (const [id, o] of others) {
             const mv = Vadim.follow(o, now, dt);
             setMic(o.m, o.mic, window.Voice?.level(id) || 0);
-            o.m.rotation.y = o.try; animateHuman(o.m, mv, walk);
+            o.m.rotation.y = o.try; animateHuman(o.m, mv, walk, o.sprinting);
             if (o.spawn) { o.spawn = false; Vadim.assemble(scene, o.m); }
             setLabel(o.m.userData.lb, `${o.name}${o.pocket ? ' · ' + o.pocket : ''}`);
         }
@@ -674,7 +674,14 @@ const Game = (() => {
     addEventListener('blur', () => { mouseAim = false; });
     addEventListener('blur', () => Object.keys(keys).forEach((key) => { keys[key] = false; }));
     document.getElementById('g-shoot').addEventListener('click', () => shootMonster());
-    runButton?.addEventListener('click', () => setSprintWanted(!sprintWanted));
+    if (runButton) {
+        runButton.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            runButton.setPointerCapture?.(e.pointerId);
+            setSprintWanted(true);
+        });
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((type) => runButton.addEventListener(type, () => setSprintWanted(false)));
+    }
     document.getElementById('g-shader-toggle').addEventListener('click', (e) => {
         if (!pixelShaderAllowed) return;
         pixelShaderOn = false;

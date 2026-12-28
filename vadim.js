@@ -298,7 +298,7 @@ const Vadim = (() => {
             wasAimWalk = moving && aim;
             reloading = Math.max(0, reloading - dt);
             const legName = moving ? (running ? 'Rifle_Run' : 'Walk_With_Rifle') : looking && !aim ? 'Look' : stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : 'Rifle_Idle';
-            const topName = reloading ? 'Reload' : looking && !aim && !moving ? 'Look' : moving && running ? 'Rifle_Run' : stop ? 'Stop_Walking' : aim ? 'Rifle_Aiming_Idle' : moving ? 'Walk_With_Rifle' : 'Rifle_Idle';
+            const topName = reloading ? 'Reload' : looking && !aim && !moving ? 'Look' : aim ? 'Rifle_Aiming_Idle' : moving && running ? 'Rifle_Run' : stop ? 'Stop_Walking' : moving ? 'Walk_With_Rifle' : 'Rifle_Idle';
             const startStop = stop > 0 && cur.legs !== legs.Stop_Walking;
             play('legs', legs[legName], legName === 'Stop_Walking');
             play('top', top[topName], topName === 'Shot_Recoil' || topName === 'Stop_Walking' || topName === 'Reload');
