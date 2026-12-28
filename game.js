@@ -65,7 +65,7 @@ const Game = (() => {
         return new Promise((resolve) => {
             if (!THREE.GLTFLoader || !THREE.SkeletonUtils) return resolve();
             const loader = new THREE.GLTFLoader();
-            loader.load('vadim.glb?v=2', (g) => { fighterGltf = g; resolve(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); resolve(); });
+            loader.load('vadim.glb?v=3', (g) => { fighterGltf = g; resolve(); }, undefined, (e) => { console.error('Не загрузился vadim.glb', e); resolve(); });
         });
     }
     // страшная окраска: ржавая текстура плюс цвет игрока
@@ -236,6 +236,7 @@ const Game = (() => {
             g.rotation.y = u.yaw;
             // в клипе прицеливания ствол смотрит чуть левее, доворачиваем
             u.glb.rotation.y += ((u.aiming ? -0.22 : 0) - u.glb.rotation.y) * 0.2;
+            u.anim.setRun?.(moving);
             u.anim.update(fdt, moving, u.aiming);
             return;
         }

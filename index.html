@@ -20,7 +20,7 @@
     <script>
         // экран загрузки висит, пока не придут контакты
         window.bootDone = () => document.getElementById('boot')?.remove();
-        fetch('vadim.glb?v=2').catch(() => {});   // модель игры заранее кладём в кэш
+        fetch('vadim.glb?v=3').catch(() => {});   // модель игры заранее кладём в кэш
     </script>
 
     <div id="login-gate" class="login-gate visible" role="dialog" aria-modal="true" aria-labelledby="login-title">
@@ -190,11 +190,11 @@
     <script src="SkeletonUtils.js?v=1"></script>
     <script src="sections.js?v=7"></script>
     <script src="voice.js?v=2"></script>
-    <script src="vadim.js?v=20"></script>
+    <script src="vadim.js?v=21"></script>
     <script src="npc.js?v=2"></script>
     <script src="district-rules.js?v=1"></script>
     <script src="district-world.js?v=1"></script>
-    <script src="game.js?v=44"></script>
+    <script src="game.js?v=45"></script>
     <script>
         (() => {
             const game = document.getElementById('screen-game'), fit = () => window.dispatchEvent(new Event('resize'));

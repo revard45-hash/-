@@ -44,7 +44,7 @@ const Vadim = (() => {
         const find = (re) => { let b = null; root.traverse((o) => { if (re.test(o.name)) b = o; }); return b; };
         const feet = ['Left', 'Right'].map((side) => ({ up: find(new RegExp(side + 'UpLeg$')), low: find(new RegExp(side + 'Leg$')), foot: find(new RegExp(side + 'Foot$')), plant: null, step: 1 }));
         // кости, которые правим поверх анимации: перед каждым кадром возвращаем им значения клипа
-        const armR = find(/RightArm$/), left = { up: find(/LeftArm$/), low: find(/LeftForeArm$/), foot: find(/LeftHand$/) };
+        const armR = find(/RightArm$/), handR = find(/RightHand$/), left = { up: find(/LeftArm$/), low: find(/LeftForeArm$/), foot: find(/LeftHand$/) };
         const headBone = find(/Head$/), hipsRest = hipsBone.position.clone();
         const touched = [spine, headBone, hipsBone, armR, left.up, left.low, left.foot, ...feet.flatMap((f) => [f.up, f.low, f.foot])].map((b) => ({ b, q: b.quaternion.clone() }));
         const turnBone = (bone, delta) => {   // повернуть кость в мировых координатах
@@ -53,6 +53,38 @@ const Vadim = (() => {
             bone.updateWorldMatrix(false, true);
         };
         const at = (o) => o.getWorldPosition(new THREE.Vector3());
+        // В исходном GLB дробовик был дочерним узлом Weapon с неверным
+        // локальным трансформом и оказывался далеко от кистей. Перепривязываем
+        // его к RightHand и каждый кадр ориентируем по направлению к LeftHand.
+        let gunAttached = false;
+        const gunRight = new THREE.Vector3(), gunLeft = new THREE.Vector3();
+        const gunDirection = new THREE.Vector3(), gunUp = new THREE.Vector3(), gunSide = new THREE.Vector3();
+        const gunWorld = new THREE.Matrix4(), gunWorldQ = new THREE.Quaternion();
+        const gunParentQ = new THREE.Quaternion(), gunGrip = new THREE.Vector3(0, 0.05, 0.1);
+        function alignGun() {
+            if (!gun || !handR || !left.foot) return;
+            if (!gunAttached) {
+                gun.parent?.remove(gun);
+                handR.add(gun);
+                gun.scale.setScalar(100);
+                gunAttached = true;
+            }
+            root.updateWorldMatrix(true, true);
+            handR.getWorldPosition(gunRight);
+            left.foot.getWorldPosition(gunLeft);
+            gunDirection.copy(gunLeft).sub(gunRight);
+            if (gunDirection.lengthSq() < 1e-6) return;
+            gunDirection.normalize();
+            gunUp.set(0, 1, 0).addScaledVector(gunDirection, -gunDirection.y).normalize();
+            gunSide.crossVectors(gunUp, gunDirection).normalize();
+            gunUp.crossVectors(gunDirection, gunSide).normalize();
+            gunWorld.makeBasis(gunSide, gunUp, gunDirection);
+            gunWorldQ.setFromRotationMatrix(gunWorld);
+            gunParentQ.copy(handR.getWorldQuaternion(new THREE.Quaternion())).invert();
+            gun.quaternion.copy(gunParentQ.multiply(gunWorldQ));
+            const grip = gunGrip.clone().applyQuaternion(gunWorldQ);
+            gun.position.copy(handR.worldToLocal(gunRight.clone().sub(grip)));
+        }
         function legIK(f, target, rot) {
             const S = at(f.up), E = at(f.low), H = at(f.foot);
             const a = E.distanceTo(S), b = H.distanceTo(E), dir = target.clone().sub(S);
@@ -281,6 +313,7 @@ const Vadim = (() => {
             // корпус целится прямо, даже когда бёдра крутятся от шага
             if ((aim || reloading) && ref[topName]) spine.quaternion.premultiply(hipsBone.quaternion.clone().invert().multiply(ref[topName]));
             twist();
+            alignGun();
             if (proc && (procT += dt) >= proc.time) proc = null;
             if (proc) bendBody();
             plantFeet(dt, !moving && !stop);
