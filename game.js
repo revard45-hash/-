@@ -537,8 +537,6 @@ const Game = (() => {
         g.add(stem, cap); return g;
     }
     function makePixelShaderPass() {
-        const button = document.getElementById('g-shader-toggle');
-        if (button) { button.hidden = true; button.disabled = true; }
         if (!document.getElementById('game-clean-view-style')) {
             const cleanStyle = document.createElement('style');
             cleanStyle.id = 'game-clean-view-style';
